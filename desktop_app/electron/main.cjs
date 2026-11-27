@@ -39,6 +39,20 @@ function newerVersion(candidate, installed) {
 }
 let pendingLink = null;
 let deviceId;
+function devicePermissions() {
+  const file = path.join(app.getPath('userData'), 'device-permissions.json');
+  try {
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return {checks: saved.checks !== false, storage: saved.storage !== false};
+  } catch { return {checks: true, storage: true}; }
+}
+function saveDevicePermissions(value) {
+  const permissions = {checks: value.checks === true, storage: value.storage === true};
+  const file = path.join(app.getPath('userData'), 'device-permissions.json');
+  fs.mkdirSync(path.dirname(file), {recursive: true});
+  fs.writeFileSync(file, JSON.stringify(permissions), {mode: 0o600});
+  return permissions;
+}
 function getDeviceId() {
   if (deviceId) return deviceId;
   const file = path.join(app.getPath('userData'), 'device-id.txt');
@@ -58,7 +72,8 @@ async function heartbeat(synced = false) {
       method: 'POST', signal: AbortSignal.timeout(7000),
       headers: {'Content-Type': 'application/json', 'X-Desktop-Device': '1',
         Cookie: cookies.map(cookie => `${cookie.name}=${cookie.value}`).join('; ')},
-      body: JSON.stringify({id: getDeviceId(), version: DESKTOP_VERSION, synced})
+      body: JSON.stringify({id: getDeviceId(), version: DESKTOP_VERSION, synced,
+        permissions: devicePermissions()})
     });
     if (!response.ok && response.status !== 401 && response.status !== 404)
       throw new Error(`Device heartbeat: ${response.status}`);
@@ -343,6 +358,7 @@ function openSettings() {
     settingsWindow.webContents.send('desktop-mode', mode);
     settingsWindow.webContents.send('desktop-status', currentStatus);
     settingsWindow.webContents.send('desktop-versions', versionInfo);
+    settingsWindow.webContents.send('desktop-permissions', devicePermissions());
     refreshVersions().catch(() => {});
   });
   settingsWindow.on('closed', () => { settingsWindow = null; });
@@ -369,6 +385,12 @@ app.whenReady().then(() => {
   });
   ipcMain.on('desktop-navigate', (_event, destination) => navigate(destination));
   ipcMain.on('desktop-sync', syncData);
+  ipcMain.handle('desktop-get-permissions', () => devicePermissions());
+  ipcMain.handle('desktop-set-permissions', (_event, value) => {
+    const permissions = saveDevicePermissions(value || {});
+    heartbeat().catch(() => {});
+    return permissions;
+  });
   ipcMain.on('desktop-settings', openSettings);
   ipcMain.on('desktop-settings-close', () => { if (settingsWindow) settingsWindow.close(); });
   ipcMain.on('desktop-check-versions', () => refreshVersions().catch(() => {}));

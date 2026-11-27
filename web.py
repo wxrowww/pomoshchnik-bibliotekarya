@@ -85,8 +85,8 @@ from email.mime.multipart import MIMEMultipart
 from io import BytesIO
 from html import escape as html_escape
 
-WEB_VERSION = '24.1'
-DESKTOP_RELEASE_VERSION = '0.4.1'
+WEB_VERSION = '24.2'
+DESKTOP_RELEASE_VERSION = '0.4.2'
 
 from flask import Flask, render_template_string, jsonify, request, session, redirect, url_for, send_file, Response, stream_with_context
 from flask_socketio import SocketIO, emit, join_room, leave_room
@@ -26178,15 +26178,30 @@ def desktop_page():
     <style>.desktop-manage{max-width:900px;margin:0 auto;padding:42px 24px 90px}.desktop-manage h1{font-size:30px;margin:0 0 10px}.desktop-manage p{color:var(--fg-2);line-height:1.6}.desktop-manage .dm-card{background:var(--bg-1);border:1px solid var(--line);border-radius:16px;padding:24px;margin:18px 0}.desktop-manage .dm-actions{display:flex;gap:12px;flex-wrap:wrap}.desktop-manage .dm-actions a{display:inline-flex;align-items:center;justify-content:center;padding:11px 16px;border-radius:10px;background:var(--accent);color:var(--bg-0);font-weight:700;text-decoration:none}.desktop-manage .dm-actions a.secondary{background:var(--bg-2);color:var(--fg-0);border:1px solid var(--line)}.desktop-manage .dm-device{display:flex;align-items:center;justify-content:space-between;gap:18px;border-top:1px solid var(--line);padding:15px 0}.desktop-manage .dm-device:first-child{border-top:0}.desktop-manage .dm-device small{display:block;color:var(--fg-2);margin-top:5px}.desktop-manage .dm-status{white-space:nowrap;color:var(--fg-2)}.desktop-manage .dm-status.online{color:var(--accent)}</style></head><body class="has-sidebar">''' + _sidebar_html('app') + '''<main class="desktop-manage"><h1>Приложение и устройства</h1><p>Здесь видны устройства, на которых приложение вошло в ваш аккаунт. Сверка на сервере доступна через сайт; удалённый запуск сверки на другом устройстве пока не подключён.</p><section class="dm-card"><h2>Приложение для Windows</h2><p>Скачайте сборку и запустите приложение на своём компьютере.</p><div class="dm-actions"><a href="/desktop/download">Скачать приложение · ZIP</a><a class="secondary" href="fsem://open/local/app">Открыть приложение</a></div></section><section class="dm-card"><h2>Мои устройства</h2><div id="devices">Загружаем…</div></section></main>''' + _SIDEBAR_JS + '''<script>
     async function refreshDevices(){const box=document.getElementById('devices');try{const response=await fetch('/api/desktop/devices');if(!response.ok)throw new Error('HTTP '+response.status);const devices=await response.json();box.replaceChildren();if(!devices.length){box.textContent='Устройств пока нет. Войдите в аккаунт в приложении.';return}for(const device of devices){const row=document.createElement('div');row.className='dm-device';const label=document.createElement('div');const title=document.createElement('strong');title.textContent=device.name;const detail=document.createElement('small');detail.textContent='Версия '+device.version+' · Последний вход: '+device.last_seen;label.append(title,detail);const status=document.createElement('span');status.className='dm-status'+(device.online?' online':'');status.textContent=device.online?'В сети':'Не в сети';row.append(label,status);box.append(row)}}catch(e){box.textContent='Не удалось загрузить устройства.'}}
     refreshDevices();setInterval(refreshDevices,30000);</script></body></html>'''
+    page = page.replace('<h2>Приложение для Windows</h2>', '<h2>Приложение и аккаунт</h2>')
+    page = page.replace('Скачайте сборку и запустите приложение на своём компьютере.',
+                        'Скачайте установщик для Windows или откройте уже установленное приложение.')
+    page = page.replace('Скачать приложение · ZIP', 'Скачать установщик · EXE')
+    page = page.replace('</div></section><section class="dm-card"><h2>Мои устройства</h2>',
+                        '</div><h2>Мои устройства</h2>')
+    page = page.replace('<a class="secondary" href="fsem://open/local/app">Открыть приложение</a>',
+                        '<a class="secondary" href="fsem://open/local/app">Открыть приложение</a>'
+                        '<a class="secondary" href="/profile">Управление аккаунтом</a>')
+    page = page.replace("status.textContent=device.online?'В сети':'Не в сети';",
+                        "status.textContent=(device.online?'В сети':'Не в сети')+' · '+"
+                        "(device.permissions?.checks===false?'Сверки запрещены':'Сверки разрешены')+' · '+"
+                        "(device.permissions?.storage===false?'Хранение запрещено':'Хранение разрешено');")
     return render_template_string(page)
 
 
 @app.route('/desktop/download')
 def desktop_download():
-    release = os.path.join(DATA_FOLDER, 'releases', 'desktop', f'Pomoshchnik-bibliotekarya-{DESKTOP_RELEASE_VERSION}.zip')
+    release = os.path.join(DATA_FOLDER, 'releases', 'desktop', f'Pomoshchnik-bibliotekarya-Setup-{DESKTOP_RELEASE_VERSION}.exe')
     if not os.path.isfile(release):
         return 'Сборка ещё не опубликована', 404
-    return send_file(release, as_attachment=True, download_name=f'Pomoshchnik-bibliotekarya-{DESKTOP_RELEASE_VERSION}.zip', mimetype='application/zip')
+    return send_file(release, as_attachment=True,
+                     download_name=f'Pomoshchnik-bibliotekarya-Setup-{DESKTOP_RELEASE_VERSION}.exe',
+                     mimetype='application/vnd.microsoft.portable-executable')
 
 
 @app.route('/')
@@ -34529,7 +34544,7 @@ def _desktop_sync_snapshot(user):
 
 @app.route('/api/desktop/version')
 def api_desktop_version():
-    release = os.path.join(DATA_FOLDER, 'releases', 'desktop', f'Pomoshchnik-bibliotekarya-{DESKTOP_RELEASE_VERSION}.zip')
+    release = os.path.join(DATA_FOLDER, 'releases', 'desktop', f'Pomoshchnik-bibliotekarya-Setup-{DESKTOP_RELEASE_VERSION}.exe')
     return jsonify({'web_version': WEB_VERSION, 'desktop_version': DESKTOP_RELEASE_VERSION,
                     'desktop_download_ready': os.path.isfile(release), 'desktop_sync': True})
 
@@ -34555,6 +34570,11 @@ def api_desktop_devices():
             return jsonify({'error': 'Некорректный идентификатор'}), 400
         if not isinstance(version, str) or not re.fullmatch(r'[0-9A-Za-z.+-]{1,24}', version):
             return jsonify({'error': 'Некорректная версия'}), 400
+        permissions = data.get('permissions', {})
+        if not isinstance(permissions, dict) or any(
+            type(permissions.get(key, True)) is not bool for key in ('checks', 'storage')
+        ):
+            return jsonify({'error': 'Некорректные разрешения'}), 400
         with action_lock:
             all_devices = load_json(DESKTOP_DEVICES_FILE, {})
             devices = all_devices.get(user, {})
@@ -34562,6 +34582,7 @@ def api_desktop_devices():
                        if isinstance(value, dict) and now - float(value.get('last_seen', 0)) < 30 * 86400}
             old = devices.get(device_id, {})
             devices[device_id] = {'version': version, 'last_seen': now,
+                                  'permissions': {key: permissions.get(key, True) for key in ('checks', 'storage')},
                                   'last_sync': now if data.get('synced') is True else old.get('last_sync')}
             all_devices[user] = dict(sorted(devices.items(), key=lambda item: item[1]['last_seen'], reverse=True)[:20])
             save_json(DESKTOP_DEVICES_FILE, all_devices)
@@ -34570,6 +34591,7 @@ def api_desktop_devices():
         devices = load_json(DESKTOP_DEVICES_FILE, {}).get(user, {})
     result = [{'id': key, 'name': 'Приложение Windows · ' + key[-6:],
                'version': value.get('version', ''),
+               'permissions': value.get('permissions', {'checks': True, 'storage': True}),
                'online': now - float(value.get('last_seen', 0)) < 100,
                'last_seen': datetime.fromtimestamp(float(value.get('last_seen', 0))).strftime('%d.%m.%Y %H:%M'),
                'last_sync': (datetime.fromtimestamp(float(value['last_sync'])).strftime('%d.%m.%Y %H:%M')

@@ -1,6 +1,6 @@
 {
   "name": "pomoshchnik-bibliotekarya-desktop",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "description": "Локальная сверка фонда с ФСЭМ",
   "main": "main.cjs",
@@ -9,6 +9,7 @@
   },
   "devDependencies": {
     "electron": "^33.0.0",
+    "electron-builder": "^26.0.12",
     "rcedit": "^4.0.1"
   }
 }

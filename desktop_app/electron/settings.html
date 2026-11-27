@@ -26,6 +26,9 @@
     .version{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line)}.version span{color:var(--muted)}.version b{font-weight:600}
     .check{width:100%;margin-top:10px;padding:9px;border:1px solid var(--line);border-radius:9px;background:var(--card)}.check:hover{background:var(--hover)}
     .legal{font-size:12px;margin-top:18px}
+    .permission{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+    .permission input{width:18px;height:18px;accent-color:var(--accent);flex:none}
+    .permission span{line-height:1.4}
   </style>
 </head>
 <body>
@@ -33,6 +36,10 @@
   <main>
     <h2>Сверка</h2>
     <p id="modeHint">Сверка выполняется на этом устройстве. Интерфейс загружается из встроенного web.py.</p>
+    <h2>Разрешения устройства</h2>
+    <label class="permission"><input type="checkbox" id="allowChecks"><span>Разрешить удалённые сверки на этом устройстве</span></label>
+    <label class="permission"><input type="checkbox" id="allowStorage"><span>Разрешить хранить здесь данные библиотеки, отправленные с сайта</span></label>
+    <p>Удалённая отправка заданий ещё не подключена. Настройки будут действовать для неё после запуска.</p>
     <h2>Данные</h2>
     <button class="row" id="openData"><span>Папка локальных данных</span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
     <button class="primary" id="sync">Синхронизировать</button>
@@ -54,6 +61,15 @@
   </main>
   <script>
     const api = window.desktopWindow;
+    const checks = document.getElementById('allowChecks');
+    const storage = document.getElementById('allowStorage');
+    api.getPermissions().then(value => { checks.checked = value.checks; storage.checked = value.storage; });
+    async function savePermissions() {
+      await api.setPermissions({checks: checks.checked, storage: storage.checked});
+      document.getElementById('status').textContent = 'Разрешения сохранены на этом устройстве.';
+    }
+    checks.onchange = savePermissions;
+    storage.onchange = savePermissions;
     document.getElementById('close').onclick = () => api.closeSettings();
     document.getElementById('sync').onclick = () => api.sync();
     document.getElementById('openData').onclick = () => api.openData();

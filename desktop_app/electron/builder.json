@@ -1,0 +1,19 @@
+{
+  "appId": "ru.sverka.fsem.desktop",
+  "productName": "Помощник библиотекаря",
+  "artifactName": "Pomoshchnik-bibliotekarya-Setup-${version}.${ext}",
+  "directories": {
+    "output": "../../data/releases/desktop"
+  },
+  "win": {
+    "target": ["nsis"],
+    "icon": "app.ico"
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true
+  }
+}

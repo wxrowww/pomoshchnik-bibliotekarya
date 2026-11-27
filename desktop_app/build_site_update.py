@@ -15,7 +15,7 @@ if DESKTOP_VERSION != web_desktop_version:
 OUTPUT = ROOT / 'desktop_app' / 'build' / f'site-update-{VERSION}.zip'
 FILES = [ROOT / 'web.py', *sorted((ROOT / 'data/logo/themes').glob('*.png')),
          *sorted((ROOT / 'legal').glob('*.md')),
-         ROOT / f'data/releases/desktop/Pomoshchnik-bibliotekarya-{DESKTOP_VERSION}.zip']
+         ROOT / f'data/releases/desktop/Pomoshchnik-bibliotekarya-Setup-{DESKTOP_VERSION}.exe']
 
 
 def sha256(path):
