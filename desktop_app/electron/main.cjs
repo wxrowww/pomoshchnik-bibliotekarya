@@ -80,7 +80,7 @@ function handleAppLink(raw) {
     if (!['local', 'online'].includes(selected)) return false;
     const destination = '/' + (parts.join('/') || 'app');
     mode = selected === 'online' && !versionInfo.onlineCompatible ? 'local' : selected;
-    if (mode !== selected) setStatus('Сайт пока на старой версии. Открыта актуальная локальная версия.');
+    if (mode !== selected) setStatus('Обработка на сервере пока не подключена. Открыт интерфейс встроенного web.py.');
     pendingLink = destination;
     for (const target of [window, settingsWindow])
       if (target && !target.isDestroyed()) target.webContents.send('desktop-mode', mode);
@@ -106,9 +106,8 @@ async function refreshVersions() {
     desktop: DESKTOP_VERSION,
     local: local.status === 'fulfilled' ? (typeof local.value === 'string' ? local.value : local.value.web_version) : 'недоступно',
     online: online.status === 'fulfilled' ? (typeof online.value === 'string' ? online.value : online.value.web_version) : 'недоступно',
-    onlineCompatible: local.status === 'fulfilled' && online.status === 'fulfilled'
-      && typeof local.value === 'object' && typeof online.value === 'object'
-      && local.value.web_version === online.value.web_version,
+    // The remote reconciliation API is not wired to the bundled UI yet.
+    onlineCompatible: false,
     latest: online.status === 'fulfilled' && typeof online.value === 'object' ? online.value.desktop_version : null,
     updateReady: online.status === 'fulfilled' && typeof online.value === 'object'
       && online.value.desktop_download_ready && newerVersion(online.value.desktop_version, DESKTOP_VERSION)
@@ -131,12 +130,13 @@ function isLocalSite(raw) {
   try { return new URL(raw).origin === siteOrigin; } catch { return false; }
 }
 function isAppUrl(raw) {
-  try { return [siteOrigin, ONLINE].includes(new URL(raw).origin); } catch { return false; }
+  return isLocalSite(raw);
 }
 function navigate(destination = '/app') {
   if (typeof destination !== 'string' || !/^\/[a-z0-9/_-]*$/i.test(destination) || destination.startsWith('//')) return;
   if (!siteView || !siteOrigin) { pendingLink = destination; return; }
-  siteView.webContents.loadURL((mode === 'local' ? siteOrigin : ONLINE) + destination);
+  // Both processing modes render the same bundled web.py page.
+  siteView.webContents.loadURL(siteOrigin + destination);
 }
 async function snapshotRequest(origin, method = 'GET', body) {
   const cookies = await session.defaultSession.cookies.get({url: origin});
@@ -380,7 +380,7 @@ app.whenReady().then(() => {
   ipcMain.on('desktop-mode', (_event, selected) => {
     if (!['local', 'online'].includes(selected)) return;
     if (selected === 'online' && !versionInfo.onlineCompatible) {
-      setStatus('Сайт пока на старой версии. Обновите сервер, чтобы работать онлайн в этом же интерфейсе.');
+      setStatus('Обработка на сервере пока не подключена. Интерфейс всегда загружается из встроенного web.py.');
       return;
     }
     mode = selected;
