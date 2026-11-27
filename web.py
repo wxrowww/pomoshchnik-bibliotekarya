@@ -1,4 +1,4 @@
-# web.py — v24.0 + desktop integration
+# web.py — v24.1 + desktop integration
 # ============================================================
 # Web-сервер: Flask + Socket.IO + шаблоны + пул воркеров
 # v22.5: библиотека — пагинация, свои колонки, без «Очистить»,
@@ -85,8 +85,8 @@ from email.mime.multipart import MIMEMultipart
 from io import BytesIO
 from html import escape as html_escape
 
-WEB_VERSION = '24.0'
-DESKTOP_RELEASE_VERSION = '0.4.0'
+WEB_VERSION = '24.1'
+DESKTOP_RELEASE_VERSION = '0.4.1'
 
 from flask import Flask, render_template_string, jsonify, request, session, redirect, url_for, send_file, Response, stream_with_context
 from flask_socketio import SocketIO, emit, join_room, leave_room
@@ -4059,7 +4059,7 @@ def consume_csrf_token(token):
 # COMMON_HEAD / FOOTER
 # ============================================================
 FOOTER = '''<footer class="site-footer footer-columns">
-  <div><div class="footer-brand"><span class="theme-logo" aria-hidden="true"></span><strong>Помощник библиотекаря</strong></div><p>Сверка фонда с ФСЭМ и учёт библиотеки.</p><a href="/">Главная</a><a href="/app">Сверка</a><a href="/library">Библиотека</a><a href="/desktop">Приложение для Windows</a></div>
+  <div><div class="footer-brand"><span class="theme-logo" aria-hidden="true"></span><strong>Помощник библиотекаря</strong></div><p>Сверка фонда с ФСЭМ и учёт библиотеки.</p><a href="/">Главная</a><a href="/app">Сверка</a><a href="/library">Библиотека</a><a href="/desktop/download">Скачать приложение</a></div>
   <div><strong>Помощь</strong><a href="/faq">Вопросы и ответы</a><a href="/info">Инструкции</a><a href="/support">Поддержка</a>{% if session.user %}<a href="/profile">Личный кабинет</a>{% else %}<a href="/login">Вход</a><a href="/register">Регистрация</a>{% endif %}</div>
   <div><strong>Документы</strong><a href="/privacy">Конфиденциальность</a><a href="/legal/policy">Обработка данных</a><a href="/legal/offer">Публичная оферта</a><a href="/legal/consent">Согласие на обработку данных</a><a href="/legal/consent-files">Согласие на файлы и фото</a><a href="/legal/cookie">Cookie</a></div>
   <div><strong>Исполнитель</strong><a href="/legal/operator">Сведения об исполнителе</a><span>ФИО: [заполнить]</span><span>ИНН: [заполнить]</span><a href="mailto:sverka-fsem@mail.ru">sverka-fsem@mail.ru</a></div>
@@ -9559,8 +9559,6 @@ def _mode_tabs(level1, level2=None):
 
 def _sidebar_html(active=''):
     def c(*xs): return 'nav-link active' if active in xs else 'nav-link'
-    desktop_settings = ('''<a href="fsem://settings" class="nav-link" data-tip="Настройки приложения"><svg viewBox="0 0 24 24"><path d="M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M2 14h4m4-6h4m4 8h4"/></svg><span>Настройки</span></a>'''
-                        if os.environ.get('FSEM_DESKTOP') == '1' else '')
     # session доступен только внутри HTTP-запроса; при сборке HTML-констант на импорте — нет
     demo_on_cls = ''
     try:
@@ -9589,7 +9587,8 @@ def _sidebar_html(active=''):
 <a href="/app" class="{c('app')}" data-tip="Главная"><svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg><span>Главная</span></a>
 <a href="/app/file" class="{c('app_file','app_photo','app_cloud','results')}" data-tip="Сверка"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="15" y2="17"/></svg><span>Сверка</span></a>
 <a href="/library" class="{c('library')}" data-tip="Библиотека"><svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg><span>Библиотека</span></a>
-<a href="fsem://open/online/app" class="nav-link desktop-open-link" data-tip="Открыть в приложении"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 22h8M12 18v4"/></svg><span>Открыть в приложении</span></a>
+<a href="fsem://open/local/app/file" class="nav-link desktop-open-link" data-tip="Сверить на этом устройстве"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 22h8M12 18v4"/></svg><span>На этом устройстве</span></a>
+<a href="/desktop/download" class="nav-link desktop-download-link" data-tip="Скачать приложение"><svg viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/></svg><span>Скачать приложение</span></a>
 <a href="/stats" class="{c('stats','act')}" data-tip="Статистика"><svg viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg><span>Статистика</span></a>
 <a href="/messenger" class="{c('messenger')}" data-tip="Мессенджер"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg><span>Мессенджер</span><span class="nav-notif-dot" id="navMsgBadge"></span></a>
 <a href="/notifications" class="{c('notifications')}" data-tip="Уведомления"><svg viewBox="0 0 24 24"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg><span>Уведомления</span><span class="nav-notif-dot" id="nd"></span></a>
@@ -9606,7 +9605,6 @@ def _sidebar_html(active=''):
   <span class="demo-sb-short" title="Демо-режим">D</span>
 </div>
 <nav class="nav-section nav-bottom">
-{desktop_settings}
 <div class="sb-acc-wrap" id="sbAccWrap">
   <button type="button" class="nav-link sb-acc-btn" id="sbAccBtn" data-tip="Аккаунт" aria-haspopup="true" aria-expanded="false">
     <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 016-6h4a6 6 0 016 6v1"/></svg>
@@ -11757,7 +11755,7 @@ LANDING_HTML = '''<!DOCTYPE html>
         <a href="#about">О сервисе</a>
         <a href="#pricing">Тарифы</a>
         <a href="#faq">Вопросы</a>
-        <a href="/desktop">Приложение</a>
+        <a href="/desktop/download">Скачать приложение</a>
       </nav>
       <div class="lp-nav-actions">
         <div class="theme-dd" id="landingThemeDd">
@@ -12231,7 +12229,7 @@ LANDING_HTML = '''<!DOCTYPE html>
 <footer class="lp-footer">
   <div class="lp-shell">
     <div class="row">
-      <div><div class="footer-brand"><span class="theme-logo" aria-hidden="true"></span><strong>Помощник библиотекаря</strong></div><span>Проверка фонда по ФСЭМ</span><a href="/">Главная</a><a href="/tariff">Тарифы</a><a href="/desktop">Приложение для Windows</a></div>
+      <div><div class="footer-brand"><span class="theme-logo" aria-hidden="true"></span><strong>Помощник библиотекаря</strong></div><span>Проверка фонда по ФСЭМ</span><a href="/">Главная</a><a href="/tariff">Тарифы</a><a href="/desktop/download">Скачать приложение</a></div>
       <nav aria-label="Помощь"><strong>Помощь</strong><a href="/faq">Вопросы и ответы</a><a href="/info">Инструкция</a><a href="/support">Поддержка</a></nav>
       <nav aria-label="Документы"><strong>Документы</strong><a href="/privacy">Конфиденциальность</a><a href="/legal/policy">Обработка данных</a><a href="/legal/offer">Оферта</a><a href="/legal/consent-files">Согласие на файлы</a><a href="/legal/cookie">Cookie</a></nav>
       <div><strong>Исполнитель</strong><a href="/legal/operator">Сведения об исполнителе</a><span>ФИО: [заполнить]</span><span>ИНН: [заполнить]</span><a href="mailto:sverka-fsem@mail.ru">sverka-fsem@mail.ru</a></div>
@@ -26172,74 +26170,10 @@ def api_admin_analytics():
     return jsonify(analytics_summary(days=days))
 
 
-DESKTOP_PAGE_HTML = '''<!doctype html><html lang="ru"><head>''' + COMMON_HEAD + '''
-<title>Приложение для Windows — Помощник библиотекаря</title>
-<style>
-.desktop-page{max-width:960px;margin:0 auto;padding:52px 24px 80px;color:var(--fg-0)}
-.desktop-back{font-size:13px;color:var(--accent)}
-.desktop-head{display:flex;align-items:center;gap:17px;margin:38px 0 20px}
-.desktop-head .theme-logo{width:64px;height:64px}
-.desktop-head h1{font-size:clamp(27px,4vw,42px);line-height:1.12;margin:0}
-.desktop-page p{font-size:15px;line-height:1.6;color:var(--fg-2)}
-.desktop-actions{display:flex;gap:12px;flex-wrap:wrap;margin:28px 0 38px}
-.desktop-actions a{display:inline-flex;align-items:center;justify-content:center;padding:12px 18px;border-radius:11px;font-weight:700;text-decoration:none;border:1px solid var(--line-strong);color:var(--fg-0)}
-.desktop-actions a.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
-.desktop-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
-.desktop-grid article{background:var(--bg-1);border:1px solid var(--line);border-radius:15px;padding:20px}
-.desktop-grid h2{font-size:16px;margin:0 0 8px}.desktop-grid p{font-size:13px;margin:0}
-.desktop-grid svg,.desktop-actions svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
-.desktop-grid article>svg{margin-bottom:14px;color:var(--accent)}
-.desktop-actions a{gap:9px}
-.desktop-devices{margin-top:28px;border:1px solid var(--line);border-radius:15px;padding:20px;background:var(--bg-1)}
-.desktop-devices h2{font-size:16px;margin:0 0 8px}.desktop-devices p{font-size:13px;margin:0 0 12px}
-.desktop-device{display:flex;justify-content:space-between;gap:14px;padding:11px 0;border-top:1px solid var(--line);font-size:13px}
-.desktop-device small{color:var(--fg-3)}.desktop-device b{font-weight:600}.desktop-device .online{color:#63bd86}
-.desktop-version{font-size:12px!important;color:var(--fg-3)!important;margin-top:26px}
-@media(max-width:700px){.desktop-grid{grid-template-columns:1fr}.desktop-page{padding:30px 18px 60px}}
-</style></head><body>
-<main class="desktop-page">
-  <a class="desktop-back" href="/">← На сайт</a>
-  <div class="desktop-head"><span class="theme-logo" role="img" aria-label="Логотип"></span><h1>Помощник библиотекаря для Windows</h1></div>
-  <p>Сверка фонда, каталог, читатели и выдачи. Выберите, где запускать работу.</p>
-  <div class="desktop-actions">
-    {% if download_ready %}<a class="primary" href="/desktop/download"><svg viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/></svg>Скачать для Windows</a>{% endif %}
-  </div>
-  <div class="desktop-grid">
-    <article><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 16h8M12 8v5m-2-2 2 2 2-2"/></svg><h2>На этом устройстве</h2><p>Сверка работает в установленном приложении. Данные хранятся на компьютере и доступны без сети.</p><p><a href="fsem://open/local/app/file">Открыть сверку в приложении</a></p></article>
-    <article><svg viewBox="0 0 24 24"><path d="M20 16.5a4.5 4.5 0 0 0-3.3-7.6A6 6 0 0 0 5 10a4 4 0 0 0 0 8h13a4 4 0 0 0 2-1.5Z"/></svg><h2>На сервере</h2><p>Сверка запускается на сайте и доступна из онлайн-аккаунта.</p><p><a href="/app/file">Открыть сверку на сайте</a></p></article>
-  </div>
-  {% if show_devices %}<section class="desktop-devices"><h2>Мои приложения</h2><p>Статус появляется, когда приложение запущено и в нём выполнен вход в этот онлайн-аккаунт.</p><div id="desktopDevices">Проверяем устройства…</div></section>{% endif %}
-  <p class="desktop-version">Приложение {{ desktop_version }}{% if not download_ready %} · сборка для скачивания ещё не опубликована{% endif %}</p>
-</main>''' + FOOTER + '''<script>
-const devicesBox = document.getElementById('desktopDevices');
-if (devicesBox) {
-  async function refreshDevices() {
-    try {
-      const response = await fetch('/api/desktop/devices');
-      if (!response.ok) throw new Error();
-      const devices = await response.json();
-      devicesBox.replaceChildren();
-      if (!devices.length) { devicesBox.textContent = 'Подключённых приложений пока нет.'; return; }
-      for (const device of devices) {
-        const row = document.createElement('div'); row.className = 'desktop-device';
-        const label = document.createElement('b'); label.textContent = device.name;
-        const state = document.createElement('span'); state.className = device.online ? 'online' : '';
-        state.textContent = device.online ? 'В сети' : 'Не в сети · ' + device.last_seen;
-        row.append(label, state); devicesBox.append(row);
-      }
-    } catch { devicesBox.textContent = 'Не удалось проверить устройства.'; }
-  }
-  refreshDevices(); setInterval(refreshDevices, 30000);
-}
-</script></body></html>'''
-
-
 @app.route('/desktop')
 def desktop_page():
-    release = os.path.join(DATA_FOLDER, 'releases', 'desktop', f'Pomoshchnik-bibliotekarya-{DESKTOP_RELEASE_VERSION}.zip')
-    return render_template_string(DESKTOP_PAGE_HTML, desktop_version=DESKTOP_RELEASE_VERSION,
-                                  web_version=WEB_VERSION, download_ready=os.path.isfile(release),
-                                  show_devices=check_auth_soft() and not is_demo())
+    # Keep old links working without maintaining a separate site page.
+    return redirect(url_for('app_page') if check_auth_soft() else url_for('index'))
 
 
 @app.route('/desktop/download')
@@ -27062,6 +26996,10 @@ _DASH_CSS = '''
 .d-hist-m{font-size:12px;color:var(--fg-2)}
 .d-empty{font-size:13px;color:var(--fg-3);padding:10px 2px;line-height:1.5}
 .d-foot{text-align:center;font-size:12px;color:var(--fg-3);margin:0}
+.d-device-choice{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:-10px 0 26px;padding:14px 16px;background:var(--bg-1);border:1px solid var(--line);border-radius:14px}
+.d-device-choice strong{font-size:13px;margin-right:auto}.d-device-choice a{display:inline-flex;align-items:center;gap:7px;padding:8px 11px;border:1px solid var(--line-strong);border-radius:9px;color:var(--fg-0);text-decoration:none;font-size:12px;font-weight:650}
+.d-device-choice a:hover{color:var(--accent);border-color:var(--accent)}.d-device-choice svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.d-devices{margin:0 0 18px;padding:16px 20px;border:1px solid var(--line);border-radius:14px;background:var(--bg-1)}.d-devices h2{font-size:14px;color:var(--fg-0);margin:0 0 6px}.d-devices p{font-size:12px;color:var(--fg-2);margin:0 0 10px}.d-device-row{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px solid var(--line);font-size:12px}.d-device-row .online{color:#68c58a}
 @media(max-width:900px){.dash{padding:68px 14px 28px}}
 @media(max-width:700px){.d-modes,.d-cols{grid-template-columns:1fr}.d-stats{gap:8px}.d-stat{padding:12px 6px}.d-stat b{font-size:21px}
   .d-hero{padding:20px}.d-plan{width:100%}}
@@ -27093,17 +27031,23 @@ _DASH_BODY = '''
       <h1>Здравствуйте, {{ uname }}!</h1>
       <p>Проверьте книги по перечню ФСЭМ или ведите библиотечный фонд.</p>
     </div>
-    <a href="/tariff" class="d-plan {{ plan_cls }}">
+    <a href="{{ '/profile' if unlimited else '/tariff' }}" class="d-plan {{ plan_cls }}">
       <span class="d-plan-k">Доступ</span>
       <b>{{ remaining }}</b>
-      <span class="d-plan-s">Сверок: {{ left }} / {{ limit_txt }}</span>
+      <span class="d-plan-s">Сверок: {% if unlimited %}∞{% else %}{{ left }} / {{ limit_txt }}{% endif %}</span>
     </a>
   </section>
 
   <section class="d-stats">
-    <a class="d-stat" href="/tariff"><b>{{ left }}</b><span>Сверок осталось</span></a>
+    <a class="d-stat" href="{{ '/profile' if unlimited else '/tariff' }}"><b>{{ '∞' if unlimited else left }}</b><span>{% if unlimited %}Сверки доступны{% else %}Сверок осталось{% endif %}</span></a>
     <a class="d-stat" href="/library"><b>{{ books_n }}</b><span>Книг в библиотеке</span></a>
     <a class="d-stat" href="/library"><b>{{ hits }}</b><span>Совпадений в фонде</span></a>
+  </section>
+  <section class="d-device-choice" aria-label="Где выполнить сверку">
+    <strong>Где выполнить сверку</strong>
+    <a href="/app/file"><svg viewBox="0 0 24 24"><path d="M18 10h-1.26A8 8 0 109 20h9a5 5 0 000-10z"/></svg>На сервере</a>
+    <a href="fsem://open/local/app/file"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 22h8M12 18v4"/></svg>На этом устройстве</a>
+    <a href="/desktop/download"><svg viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/></svg>Скачать приложение</a>
   </section>
 
   <h2 class="d-h">Новая сверка</h2>
@@ -27160,33 +27104,8 @@ _DASH_BODY = '''
     </div>
   </section>
 
+  {% if show_devices %}<section class="d-devices"><h2>Мои приложения</h2><p>Статус виден после входа в этот аккаунт в приложении.</p><div id="dashDevices">Проверяем устройства…</div></section>{% endif %}
   <p class="d-foot">База ФСЭМ актуальна на {{ fsem_date }}</p>
-</main>
-'''
-
-_DASH_BODY_DESKTOP = '''
-<main class="dash desktop-dash">
-  <section class="d-hero">
-    <div><h1>Рабочее пространство</h1><p>Сверка фонда с ФСЭМ и учёт библиотеки.</p></div>
-  </section>
-  <section class="d-stats">
-    <a class="d-stat" href="/library"><b>{{ books_n }}</b><span>Книг в фонде</span></a>
-    <a class="d-stat" href="/library"><b>{{ hits }}</b><span>Совпадений с ФСЭМ</span></a>
-  </section>
-  <h2 class="d-h">Новая сверка</h2>
-  <section class="d-modes">
-    <a class="d-mode" href="/app/file"><div class="d-ico"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div><h3>По файлу</h3><p>Excel, Word, PDF или TXT.</p></a>
-    <a class="d-mode" href="/app/photo"><div class="d-ico"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></div><h3>По фото</h3><p>Распознать книги на полке.</p></a>
-    <a class="d-mode" href="/app/cloud"><div class="d-ico"><path d="M18 10h-1.26A8 8 0 109 20h9a5 5 0 000-10z"/></div><h3>Из облака</h3><p>Проверить файл по ссылке.</p></a>
-  </section>
-  <section class="d-cols">
-    <div class="d-panel"><h2>Последние сверки</h2>
-      {% if hist %}{% for h in hist %}<button type="button" class="d-hist" onclick="openHist({{ h.idx }})"><span class="d-hist-n">{{ h.name }}</span><span class="d-hist-m">{{ h.when }} · найдено: {{ h.found }}</span></button>{% endfor %}
-      {% else %}<div class="d-empty">Здесь появятся результаты после первой сверки.</div>{% endif %}
-    </div>
-    <div class="d-panel d-lib"><div class="d-ico"><svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg></div><h2 style="margin:0"><a class="d-lib-title" href="/library">Библиотека</a></h2><p>Книги, читатели и выдачи в одном месте.</p><div class="d-chips"><a href="/library?tab=books">Книги</a><a href="/library?tab=readers">Читатели</a><a href="/library?tab=loans">Выдачи</a></div></div>
-  </section>
-  <p class="d-foot">База ФСЭМ: {{ fsem_date }}</p>
 </main>
 '''
 
@@ -27207,6 +27126,26 @@ function openHist(i){
     if(d && d.status === 'loaded'){ location.href = '/results'; }
     else { toastErr('Не удалось открыть', 'Результат недоступен'); }
   }).catch(function(){ toastErr('Ошибка сети', 'Попробуйте ещё раз'); });
+}
+const dashDevices = document.getElementById('dashDevices');
+if (dashDevices) {
+  async function refreshDashDevices() {
+    try {
+      const response = await fetch('/api/desktop/devices');
+      if (!response.ok) throw new Error();
+      const devices = await response.json();
+      dashDevices.replaceChildren();
+      if (!devices.length) { dashDevices.textContent = 'Подключённых приложений пока нет.'; return; }
+      for (const device of devices) {
+        const row = document.createElement('div'); row.className = 'd-device-row';
+        const name = document.createElement('span'); name.textContent = device.name;
+        const status = document.createElement('span'); status.className = device.online ? 'online' : '';
+        status.textContent = device.online ? 'В сети' : 'Не в сети · ' + device.last_seen;
+        row.append(name, status); dashDevices.append(row);
+      }
+    } catch { dashDevices.textContent = 'Не удалось проверить устройства.'; }
+  }
+  refreshDashDevices(); setInterval(refreshDashDevices, 30000);
 }
 </script>'''
 
@@ -27320,14 +27259,14 @@ def app_page():
                 '<title>Главная — {{ brand }}</title><style>' + _DASH_CSS + '</style></head>'
                 '<body class="has-sidebar">'
                 + _sidebar_html('app') + _mode_tabs('app', 'none')
-                + (_DASH_BODY_DESKTOP if os.environ.get('FSEM_DESKTOP') == '1' else _DASH_BODY)
+                + _DASH_BODY
                 + FOOTER + _SIDEBAR_JS + _DASH_JS + '</body></html>')
         dash = dash.replace('</body>', '<script>window.__FSEM_DEMO=true;</script></body>')
         return render_template_string(
             dash, uname='Гость (демо)', left=left,
             limit_txt='∞', remaining=info.get('access_left_str') or 'демо',
             plan_cls=plan_cls, books_n=len(books), hits=hits,
-            hist=hist, fsem_date=FSEM_FILE_DATE)
+            hist=hist, fsem_date=FSEM_FILE_DATE, show_devices=False, unlimited=False)
     users = load_users()
     u = users.get(user, {})
     if u.get('role') == 'admin': return redirect(url_for('admin_panel'))
@@ -27365,7 +27304,7 @@ def app_page():
             '<title>Главная — {{ brand }}</title><style>' + _DASH_CSS + '</style></head>'
             '<body class="has-sidebar">'
             + _sidebar_html('app') + _mode_tabs('app', 'none')
-            + (_DASH_BODY_DESKTOP if os.environ.get('FSEM_DESKTOP') == '1' else _DASH_BODY)
+            + _DASH_BODY
             + '<script>window.__FSEM_NEED_TOUR = ' + ('true' if need_tour and os.environ.get('FSEM_DESKTOP') != '1' else 'false') + ';</script>'
             + FOOTER + _SIDEBAR_JS + _DASH_JS + '</body></html>')
     return render_template_string(
@@ -27373,7 +27312,8 @@ def app_page():
         limit_txt=(str(lim) if lim and lim > 0 else '∞'),
         remaining=info.get('remaining_str') or '—',
         plan_cls=plan_cls, books_n=len(books), hits=hits,
-        hist=hist, fsem_date=FSEM_FILE_DATE)
+        hist=hist, fsem_date=FSEM_FILE_DATE,
+        show_devices=True, unlimited=bool(info.get('unlimited')))
 
 
 @app.route('/app/file')

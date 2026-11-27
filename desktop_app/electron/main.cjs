@@ -11,55 +11,14 @@ const BACKEND_EXE = path.join(ROOT, 'desktop_app/backend_bin/FSEMBackend.exe');
 const DESKTOP_VERSION = require('./package.json').version;
 const BAR_HEIGHT = 48;
 const desktopSiteCSS = `
-  #__cookieBanner, #aiFab, .site-footer, .nav-tariff-info,
-  .nav-sidebar a[href="/tariff"], .nav-sidebar .desktop-open-link,
-  .nav-sidebar a[href="/messenger"], .nav-sidebar a[href="/notifications"],
-  .nav-sidebar a[href="/faq"], .demo-sb-badge { display: none !important; }
+  /* The site and desktop app use the same page markup and layout. */
+  #__cookieBanner, #aiFab, .site-footer,
+  .nav-sidebar .desktop-open-link, .nav-sidebar .desktop-download-link,
+  .nav-sidebar a[href="/tariff"], .d-device-choice a[href="/desktop/download"] { display: none !important; }
   .nav-brand-row { display: none !important; }
-  .nav-sidebar { background: var(--bg-1, #101b16) !important; }
-  .nav-section.nav-top { padding: 18px 10px !important; gap: 4px !important; }
-  .nav-sidebar .sb-title { padding-left: 12px !important; }
-  .nav-sidebar .nav-link { border-radius: 10px !important; min-height: 41px; }
-  .nav-sidebar .nav-link.active { box-shadow: none !important; }
   .desktop-presence { margin: auto 12px 8px; padding: 10px 12px; border: 1px solid var(--line);
     border-radius: 10px; color: var(--fg-2); font-size: 12px; display: flex; align-items: center; gap: 9px; }
   .desktop-presence::before { content: ''; width: 7px; height: 7px; flex: none; border-radius: 50%; background: #68c58a; }
-  @media (min-width: 901px) {
-    .nav-sidebar { width: 226px !important; }
-    body.has-sidebar { padding-left: 226px !important; }
-  }
-  .lp-header .lp-brand { display: none !important; }
-  .lp-header .lp-nav { justify-content: space-between !important; }
-  .d-memo { display: none !important; }
-  .desktop-dash { max-width: 1120px !important; padding: 28px 30px 48px !important; }
-  .desktop-dash .d-hero { min-height: 0; padding: 2px 0 22px !important; margin-bottom: 18px !important;
-    background: none !important; border: 0 !important; box-shadow: none !important; }
-  .desktop-dash .d-hero h1 { font-size: 27px; }
-  .desktop-dash .d-stats { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; margin-bottom: 28px; }
-  .desktop-dash .d-stat, .desktop-dash .d-mode, .desktop-dash .d-panel {
-    background: var(--bg-1) !important; box-shadow: none !important; border-radius: 14px !important; }
-  .desktop-dash .d-mode { min-height: 142px !important; }
-  .ac-grid2 { grid-template-columns: minmax(0, 1fr) !important; }
-  .ac-wrap { max-width: 1100px !important; padding: 24px 26px 64px !important; }
-  .ac-top { padding-right: 0 !important; margin-bottom: 20px !important; }
-  .ac-stats { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; gap: 12px !important; }
-  .ac-stat { min-height: 86px; border-radius: 12px !important; }
-  .ac-panel { border-radius: 14px !important; }
-  .ac-panel:not([style*="padding:0"]) { padding: 20px !important; }
-  .ac-chart > svg { display: block; width: 100%; max-width: 720px; height: auto; margin-inline: auto; }
-  body:has(.ac-wrap) #aiFab { display: none !important; }
-  body:has(.setup-wrap) #aiFab { display: none !important; }
-  body:has(.setup-wrap) .setup-wrap { padding-bottom: 150px !important; }
-  @media (max-width: 850px) {
-    .desktop-dash { padding: 20px 16px 40px !important; }
-    .ac-wrap { padding: 16px 14px 40px !important; }
-    .ac-stats { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
-    .ac-panel:not([style*="padding:0"]) { padding: 15px !important; }
-  }
-  html { scroll-behavior: auto !important; }
-  html::-webkit-scrollbar, body::-webkit-scrollbar { width: 8px; }
-  html::-webkit-scrollbar-track, body::-webkit-scrollbar-track { background: var(--bg-0, #0b1710); }
-  html::-webkit-scrollbar-thumb, body::-webkit-scrollbar-thumb { background: var(--line-strong, #36513f); border-radius: 8px; }
 `;
 let window, settingsWindow, siteView, server, siteOrigin;
 let siteLoaded = false;
@@ -92,16 +51,18 @@ function getDeviceId() {
   return deviceId;
 }
 async function heartbeat(synced = false) {
-  const cookies = await session.defaultSession.cookies.get({url: ONLINE});
-  if (!cookies.length) return;
-  const response = await fetch(ONLINE + '/api/desktop/devices', {
-    method: 'POST', signal: AbortSignal.timeout(7000),
-    headers: {'Content-Type': 'application/json', 'X-Desktop-Device': '1',
-      Cookie: cookies.map(cookie => `${cookie.name}=${cookie.value}`).join('; ')},
-    body: JSON.stringify({id: getDeviceId(), version: DESKTOP_VERSION, synced})
-  });
-  if (!response.ok && response.status !== 401 && response.status !== 404)
-    throw new Error(`Device heartbeat: ${response.status}`);
+  await Promise.allSettled([siteOrigin, ONLINE].filter(Boolean).map(async origin => {
+    const cookies = await session.defaultSession.cookies.get({url: origin});
+    if (!cookies.length) return;
+    const response = await fetch(origin + '/api/desktop/devices', {
+      method: 'POST', signal: AbortSignal.timeout(7000),
+      headers: {'Content-Type': 'application/json', 'X-Desktop-Device': '1',
+        Cookie: cookies.map(cookie => `${cookie.name}=${cookie.value}`).join('; ')},
+      body: JSON.stringify({id: getDeviceId(), version: DESKTOP_VERSION, synced})
+    });
+    if (!response.ok && response.status !== 401 && response.status !== 404)
+      throw new Error(`Device heartbeat: ${response.status}`);
+  }));
 }
 function restoreMode() {
   // Always start with the bundled site. The published site can lag behind.
