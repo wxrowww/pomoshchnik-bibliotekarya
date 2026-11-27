@@ -31,9 +31,8 @@
 <body>
   <header><img id="logo" src="../../data/logo/themes/green.png" alt=""><strong>Настройки</strong><button class="close" id="close" aria-label="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button></header>
   <main>
-    <h2>Где работать</h2>
-    <div class="seg"><button id="local">На устройстве</button><button id="online">На сайте</button></div>
-    <p id="modeHint">Интерфейс загружается из встроенного web.py. Обработка на сервере пока не подключена.</p>
+    <h2>Сверка</h2>
+    <p id="modeHint">Сверка выполняется на этом устройстве. Интерфейс загружается из встроенного web.py.</p>
     <h2>Данные</h2>
     <button class="row" id="openData"><span>Папка локальных данных</span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
     <button class="primary" id="sync">Синхронизировать</button>
@@ -56,8 +55,6 @@
   <script>
     const api = window.desktopWindow;
     document.getElementById('close').onclick = () => api.closeSettings();
-    document.getElementById('local').onclick = () => api.mode('local');
-    document.getElementById('online').onclick = () => api.mode('online');
     document.getElementById('sync').onclick = () => api.sync();
     document.getElementById('openData').onclick = () => api.openData();
     document.getElementById('checkVersions').onclick = () => api.checkVersions();
@@ -65,15 +62,12 @@
     document.querySelectorAll('[data-page]').forEach(button => button.onclick = () => { api.navigate(button.dataset.page); api.closeSettings(); });
     document.getElementById('legal').onclick = event => { event.preventDefault(); api.navigate('/legal/operator'); api.closeSettings(); };
     document.getElementById('privacy').onclick = event => { event.preventDefault(); api.navigate('/privacy'); api.closeSettings(); };
-    api.onMode(mode => { document.getElementById('local').classList.toggle('on', mode === 'local'); document.getElementById('online').classList.toggle('on', mode === 'online'); });
     api.onStatus(message => document.getElementById('status').textContent = message);
     api.onVersions(versions => {
       document.getElementById('desktopVersion').textContent = versions.desktop;
       document.getElementById('localVersion').textContent = versions.local;
       document.getElementById('onlineVersion').textContent = versions.online;
       document.getElementById('downloadUpdate').hidden = !versions.updateReady;
-      document.getElementById('online').disabled = !versions.onlineCompatible;
-      document.getElementById('modeHint').textContent = 'Интерфейс загружается из встроенного web.py. Обработка на сервере пока не подключена.';
     });
     api.onTheme(theme => { if (!['green','dark','light'].includes(theme)) theme = 'green'; document.documentElement.dataset.theme = theme; document.getElementById('logo').src = `../../data/logo/themes/${theme}.png`; });
   </script>

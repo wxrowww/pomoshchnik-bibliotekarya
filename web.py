@@ -9587,8 +9587,7 @@ def _sidebar_html(active=''):
 <a href="/app" class="{c('app')}" data-tip="Главная"><svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg><span>Главная</span></a>
 <a href="/app/file" class="{c('app_file','app_photo','app_cloud','results')}" data-tip="Сверка"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="15" y2="17"/></svg><span>Сверка</span></a>
 <a href="/library" class="{c('library')}" data-tip="Библиотека"><svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg><span>Библиотека</span></a>
-<a href="fsem://open/local/app/file" class="nav-link desktop-open-link" data-tip="Сверить на этом устройстве"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 22h8M12 18v4"/></svg><span>На этом устройстве</span></a>
-<a href="/desktop/download" class="nav-link desktop-download-link" data-tip="Скачать приложение"><svg viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/></svg><span>Скачать приложение</span></a>
+<a href="/desktop" class="nav-link desktop-download-link" data-tip="Приложение и устройства"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 22h8M12 18v4"/></svg><span>Приложение и устройства</span></a>
 <a href="/stats" class="{c('stats','act')}" data-tip="Статистика"><svg viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg><span>Статистика</span></a>
 <a href="/messenger" class="{c('messenger')}" data-tip="Мессенджер"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg><span>Мессенджер</span><span class="nav-notif-dot" id="navMsgBadge"></span></a>
 <a href="/notifications" class="{c('notifications')}" data-tip="Уведомления"><svg viewBox="0 0 24 24"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg><span>Уведомления</span><span class="nav-notif-dot" id="nd"></span></a>
@@ -12907,6 +12906,7 @@ html[data-theme="green"] .faq-page details.faq-item{background:#102017!important
 .faq-page .fc-chev{position:absolute;right:18px;top:50%;width:18px;height:18px;margin-top:-9px;fill:none;stroke:var(--fg-2);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:transform .22s,stroke .15s;pointer-events:none}
 .faq-page details.faq-item[open] .fc-chev{transform:rotate(180deg);stroke:var(--accent)}
 .faq-page details.faq-item>summary:before{display:none!important}
+.faq-page details.faq-item>summary::after{display:none!important}
 @media(max-width:600px){.faq-page .container{padding:30px 16px 24px}.faq-page details.faq-item>summary{font-size:13px!important;padding:14px 44px 14px 14px!important}.faq-page .faq-body{padding:0 14px 14px!important}}
 </style></head>
 <body class="faq-page">
@@ -26172,8 +26172,13 @@ def api_admin_analytics():
 
 @app.route('/desktop')
 def desktop_page():
-    # Keep old links working without maintaining a separate site page.
-    return redirect(url_for('app_page') if check_auth_soft() else url_for('index'))
+    if not check_auth_soft():
+        return redirect(url_for('login_page', need='app'))
+    page = '''<!DOCTYPE html><html><head>''' + COMMON_HEAD + '''<title>Устройства — Помощник библиотекаря</title>
+    <style>.desktop-manage{max-width:900px;margin:0 auto;padding:42px 24px 90px}.desktop-manage h1{font-size:30px;margin:0 0 10px}.desktop-manage p{color:var(--fg-2);line-height:1.6}.desktop-manage .dm-card{background:var(--bg-1);border:1px solid var(--line);border-radius:16px;padding:24px;margin:18px 0}.desktop-manage .dm-actions{display:flex;gap:12px;flex-wrap:wrap}.desktop-manage .dm-actions a{display:inline-flex;align-items:center;justify-content:center;padding:11px 16px;border-radius:10px;background:var(--accent);color:var(--bg-0);font-weight:700;text-decoration:none}.desktop-manage .dm-actions a.secondary{background:var(--bg-2);color:var(--fg-0);border:1px solid var(--line)}.desktop-manage .dm-device{display:flex;align-items:center;justify-content:space-between;gap:18px;border-top:1px solid var(--line);padding:15px 0}.desktop-manage .dm-device:first-child{border-top:0}.desktop-manage .dm-device small{display:block;color:var(--fg-2);margin-top:5px}.desktop-manage .dm-status{white-space:nowrap;color:var(--fg-2)}.desktop-manage .dm-status.online{color:var(--accent)}</style></head><body class="has-sidebar">''' + _sidebar_html('app') + '''<main class="desktop-manage"><h1>Приложение и устройства</h1><p>Здесь видны устройства, на которых приложение вошло в ваш аккаунт. Сверка на сервере доступна через сайт; удалённый запуск сверки на другом устройстве пока не подключён.</p><section class="dm-card"><h2>Приложение для Windows</h2><p>Скачайте сборку и запустите приложение на своём компьютере.</p><div class="dm-actions"><a href="/desktop/download">Скачать приложение · ZIP</a><a class="secondary" href="fsem://open/local/app">Открыть приложение</a></div></section><section class="dm-card"><h2>Мои устройства</h2><div id="devices">Загружаем…</div></section></main>''' + _SIDEBAR_JS + '''<script>
+    async function refreshDevices(){const box=document.getElementById('devices');try{const response=await fetch('/api/desktop/devices');if(!response.ok)throw new Error('HTTP '+response.status);const devices=await response.json();box.replaceChildren();if(!devices.length){box.textContent='Устройств пока нет. Войдите в аккаунт в приложении.';return}for(const device of devices){const row=document.createElement('div');row.className='dm-device';const label=document.createElement('div');const title=document.createElement('strong');title.textContent=device.name;const detail=document.createElement('small');detail.textContent='Версия '+device.version+' · Последний вход: '+device.last_seen;label.append(title,detail);const status=document.createElement('span');status.className='dm-status'+(device.online?' online':'');status.textContent=device.online?'В сети':'Не в сети';row.append(label,status);box.append(row)}}catch(e){box.textContent='Не удалось загрузить устройства.'}}
+    refreshDevices();setInterval(refreshDevices,30000);</script></body></html>'''
+    return render_template_string(page)
 
 
 @app.route('/desktop/download')
@@ -26186,6 +26191,8 @@ def desktop_download():
 
 @app.route('/')
 def index():
+    if os.environ.get('FSEM_DESKTOP') == '1':
+        return redirect(url_for('app_page'))
     if 'user' in session and check_auth_soft() and not is_demo():
         users = load_users()
         u = users.get(session['user'], {})
@@ -27043,11 +27050,9 @@ _DASH_BODY = '''
     <a class="d-stat" href="/library"><b>{{ books_n }}</b><span>Книг в библиотеке</span></a>
     <a class="d-stat" href="/library"><b>{{ hits }}</b><span>Совпадений в фонде</span></a>
   </section>
-  <section class="d-device-choice" aria-label="Где выполнить сверку">
-    <strong>Где выполнить сверку</strong>
-    <a href="/app/file"><svg viewBox="0 0 24 24"><path d="M18 10h-1.26A8 8 0 109 20h9a5 5 0 000-10z"/></svg>На сервере</a>
-    <a href="fsem://open/local/app/file"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 22h8M12 18v4"/></svg>На этом устройстве</a>
-    <a href="/desktop/download"><svg viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/></svg>Скачать приложение</a>
+  <section class="d-device-choice" aria-label="Приложение и устройства">
+    <strong>Приложение и устройства</strong>
+    <a href="/desktop"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 22h8M12 18v4"/></svg>Открыть управление</a>
   </section>
 
   <h2 class="d-h">Новая сверка</h2>

@@ -284,8 +284,6 @@ function createWindow() {
     siteLoaded = true;
     siteView.webContents.insertCSS(desktopSiteCSS).catch(() => {});
     siteView.webContents.executeJavaScript(`
-      try { localStorage.setItem('fsem_sb_collapsed', '0'); } catch (_) {}
-      document.body.classList.remove('sb-collapsed');
       const bottom = document.querySelector('.nav-section.nav-bottom');
       if (bottom) {
         if (!bottom.querySelector('a[href="fsem://settings"]')) {
