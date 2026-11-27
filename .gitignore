@@ -1,0 +1,28 @@
+# Local configuration, identities and credentials
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+*.log
+
+# Generated and private application data
+data/*
+!data/logo/
+!data/logo/**
+fsem_files/*
+!fsem_files/exportfsm.docx
+desktop_app/build/
+desktop_app/electron/node_modules/
+__pycache__/
+**/__pycache__/
+*.pyc
+work/
+tmp_*.py
+
+# Editor and operating system files
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
