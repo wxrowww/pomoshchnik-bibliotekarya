@@ -17,7 +17,7 @@
     h2{font-size:11px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);margin:22px 0 10px}h2:first-child{margin-top:0}
     p{color:var(--muted);line-height:1.5;margin:9px 0 0}a{color:var(--accent)}
     .seg{display:grid;grid-template-columns:1fr 1fr;gap:5px;padding:4px;background:var(--card);border:1px solid var(--line);border-radius:11px}
-    .seg button{border:0;background:transparent;border-radius:8px;padding:11px}.seg button.on{background:var(--hover);color:var(--accent);font-weight:700}
+    .seg button{border:0;background:transparent;border-radius:8px;padding:11px}.seg button.on{background:var(--hover);color:var(--accent);font-weight:700}.seg button:disabled{opacity:.45;cursor:not-allowed}
     .row{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;padding:12px 13px;margin:6px 0;border:1px solid var(--line);border-radius:10px;background:var(--card);text-decoration:none;color:var(--fg)}
     .row:hover{background:var(--hover)}.row .chevron{color:var(--muted);flex:none}
     .primary{width:100%;margin-top:14px;background:var(--accent);color:#07140c;border:0;border-radius:10px;padding:12px;font-weight:700}
@@ -33,7 +33,7 @@
   <main>
     <h2>Где работать</h2>
     <div class="seg"><button id="local">На устройстве</button><button id="online">На сайте</button></div>
-    <p>На устройстве данные доступны без сети. Режим сайта открывает опубликованную версию и ваш онлайн-аккаунт.</p>
+    <p id="modeHint">На устройстве данные доступны без сети. Режим сайта откроется после обновления опубликованной версии.</p>
     <h2>Данные</h2>
     <button class="row" id="openData"><span>Папка локальных данных</span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
     <button class="primary" id="sync">Синхронизировать</button>
@@ -72,6 +72,10 @@
       document.getElementById('localVersion').textContent = versions.local;
       document.getElementById('onlineVersion').textContent = versions.online;
       document.getElementById('downloadUpdate').hidden = !versions.updateReady;
+      document.getElementById('online').disabled = !versions.onlineCompatible;
+      document.getElementById('modeHint').textContent = versions.onlineCompatible
+        ? 'Оба режима используют одну версию интерфейса. Данные хранятся в выбранном месте.'
+        : 'Опубликованный сайт пока на другой версии. Доступна работа на устройстве.';
     });
     api.onTheme(theme => { if (!['green','dark','light'].includes(theme)) theme = 'green'; document.documentElement.dataset.theme = theme; document.getElementById('logo').src = `../../data/logo/themes/${theme}.png`; });
   </script>

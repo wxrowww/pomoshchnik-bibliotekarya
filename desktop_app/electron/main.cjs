@@ -26,7 +26,7 @@ let themeSyncPending = false;
 let mode = 'local';
 let currentTheme = 'green';
 let currentStatus = '';
-let versionInfo = {desktop: DESKTOP_VERSION, local: 'загрузка…', online: 'не проверено', updateReady: false};
+let versionInfo = {desktop: DESKTOP_VERSION, local: 'загрузка…', online: 'не проверено', updateReady: false, onlineCompatible: false};
 
 function newerVersion(candidate, installed) {
   const a = String(candidate || '').split('.').map(Number);
@@ -79,7 +79,8 @@ function handleAppLink(raw) {
     const selected = parts.shift();
     if (!['local', 'online'].includes(selected)) return false;
     const destination = '/' + (parts.join('/') || 'app');
-    mode = selected;
+    mode = selected === 'online' && !versionInfo.onlineCompatible ? 'local' : selected;
+    if (mode !== selected) setStatus('Сайт пока на старой версии. Открыта актуальная локальная версия.');
     pendingLink = destination;
     for (const target of [window, settingsWindow])
       if (target && !target.isDestroyed()) target.webContents.send('desktop-mode', mode);
@@ -105,6 +106,9 @@ async function refreshVersions() {
     desktop: DESKTOP_VERSION,
     local: local.status === 'fulfilled' ? (typeof local.value === 'string' ? local.value : local.value.web_version) : 'недоступно',
     online: online.status === 'fulfilled' ? (typeof online.value === 'string' ? online.value : online.value.web_version) : 'недоступно',
+    onlineCompatible: local.status === 'fulfilled' && online.status === 'fulfilled'
+      && typeof local.value === 'object' && typeof online.value === 'object'
+      && local.value.web_version === online.value.web_version,
     latest: online.status === 'fulfilled' && typeof online.value === 'object' ? online.value.desktop_version : null,
     updateReady: online.status === 'fulfilled' && typeof online.value === 'object'
       && online.value.desktop_download_ready && newerVersion(online.value.desktop_version, DESKTOP_VERSION)
@@ -375,6 +379,10 @@ app.whenReady().then(() => {
   });
   ipcMain.on('desktop-mode', (_event, selected) => {
     if (!['local', 'online'].includes(selected)) return;
+    if (selected === 'online' && !versionInfo.onlineCompatible) {
+      setStatus('Сайт пока на старой версии. Обновите сервер, чтобы работать онлайн в этом же интерфейсе.');
+      return;
+    }
     mode = selected;
     for (const target of [window, settingsWindow])
       if (target && !target.isDestroyed()) target.webContents.send('desktop-mode', mode);
