@@ -4062,7 +4062,7 @@ FOOTER = '''<footer class="site-footer footer-columns">
   <div><div class="footer-brand"><span class="theme-logo" aria-hidden="true"></span><strong>Помощник библиотекаря</strong></div><p>Сверка фонда с ФСЭМ и учёт библиотеки.</p><a href="/">Главная</a><a href="/app">Сверка</a><a href="/library">Библиотека</a><a href="/desktop/download">Скачать приложение</a></div>
   <div><strong>Помощь</strong><a href="/faq">Вопросы и ответы</a><a href="/info">Инструкции</a><a href="/support">Поддержка</a>{% if session.user %}<a href="/profile">Личный кабинет</a>{% else %}<a href="/login">Вход</a><a href="/register">Регистрация</a>{% endif %}</div>
   <div><strong>Документы</strong><a href="/privacy">Конфиденциальность</a><a href="/legal/policy">Обработка данных</a><a href="/legal/offer">Публичная оферта</a><a href="/legal/consent">Согласие на обработку данных</a><a href="/legal/consent-files">Согласие на файлы и фото</a><a href="/legal/cookie">Cookie</a></div>
-  <div><strong>Исполнитель</strong><a href="/legal/operator">Сведения об исполнителе</a><span>ФИО: [заполнить]</span><span>ИНН: [заполнить]</span><a href="mailto:sverka-fsem@mail.ru">sverka-fsem@mail.ru</a></div>
+  <div><strong>Исполнитель</strong><a href="/legal/operator">Сведения об исполнителе</a><span>ФИО: Муратов Ринат Ранисович</span><span>ИНН: 026007122114</span><a href="mailto:sverka-fsem@mail.ru">sverka-fsem@mail.ru</a></div>
 </footer>'''
 
 # ============================================================
@@ -12231,7 +12231,7 @@ LANDING_HTML = '''<!DOCTYPE html>
       <div><div class="footer-brand"><span class="theme-logo" aria-hidden="true"></span><strong>Помощник библиотекаря</strong></div><span>Проверка фонда по ФСЭМ</span><a href="/">Главная</a><a href="/tariff">Тарифы</a><a href="/desktop/download">Скачать приложение</a></div>
       <nav aria-label="Помощь"><strong>Помощь</strong><a href="/faq">Вопросы и ответы</a><a href="/info">Инструкция</a><a href="/support">Поддержка</a></nav>
       <nav aria-label="Документы"><strong>Документы</strong><a href="/privacy">Конфиденциальность</a><a href="/legal/policy">Обработка данных</a><a href="/legal/offer">Оферта</a><a href="/legal/consent-files">Согласие на файлы</a><a href="/legal/cookie">Cookie</a></nav>
-      <div><strong>Исполнитель</strong><a href="/legal/operator">Сведения об исполнителе</a><span>ФИО: [заполнить]</span><span>ИНН: [заполнить]</span><a href="mailto:sverka-fsem@mail.ru">sverka-fsem@mail.ru</a></div>
+      <div><strong>Исполнитель</strong><a href="/legal/operator">Сведения об исполнителе</a><span>ФИО: Муратов Ринат Ранисович</span><span>ИНН: 026007122114</span><a href="mailto:sverka-fsem@mail.ru">sverka-fsem@mail.ru</a></div>
     </div>
   </div>
 </footer>
@@ -26027,7 +26027,7 @@ def _render_seo_topic_page(slug):
     <br><a href="/">На главную</a> · <a href="/info">О сервисе</a> · <a href="/support">Поддержка</a>
   </div>
 </div>
-<footer class="site-footer footer-columns"><div><strong>Помощник библиотекаря</strong><a href="/">Главная</a><a href="/app">Сверка</a></div><div><strong>Помощь</strong><a href="/faq">Вопросы</a><a href="/info">Инструкции</a><a href="/support">Поддержка</a></div><div><strong>Документы</strong><a href="/privacy">Конфиденциальность</a><a href="/legal/offer">Оферта</a><a href="/legal/policy">Обработка данных</a></div><div><strong>Исполнитель</strong><a href="/legal/operator">Сведения об исполнителе</a><span>ФИО: [заполнить]</span><span>ИНН: [заполнить]</span></div></footer>
+<footer class="site-footer footer-columns"><div><strong>Помощник библиотекаря</strong><a href="/">Главная</a><a href="/app">Сверка</a></div><div><strong>Помощь</strong><a href="/faq">Вопросы</a><a href="/info">Инструкции</a><a href="/support">Поддержка</a></div><div><strong>Документы</strong><a href="/privacy">Конфиденциальность</a><a href="/legal/offer">Оферта</a><a href="/legal/policy">Обработка данных</a></div><div><strong>Исполнитель</strong><a href="/legal/operator">Сведения об исполнителе</a><span>ФИО: Муратов Ринат Ранисович</span><span>ИНН: 026007122114</span></div></footer>
 <script>
 (function(){
   var dd=document.getElementById('landingThemeDd'); if(!dd)return;
@@ -26422,7 +26422,7 @@ NOT_FOUND_HTML = '''<!DOCTYPE html>
     </div>
   </div>
 </main>
-<footer class="site-footer footer-columns"><div><strong>Помощник библиотекаря</strong><a href="/">Главная</a><a href="/app">Сверка</a></div><div><strong>Помощь</strong><a href="/faq">Вопросы</a><a href="/support">Поддержка</a></div><div><strong>Документы</strong><a href="/privacy">Конфиденциальность</a><a href="/legal/offer">Оферта</a></div><div><strong>Исполнитель</strong><a href="/legal/operator">Сведения об исполнителе</a><span>ФИО: [заполнить]</span><span>ИНН: [заполнить]</span></div></footer>
+<footer class="site-footer footer-columns"><div><strong>Помощник библиотекаря</strong><a href="/">Главная</a><a href="/app">Сверка</a></div><div><strong>Помощь</strong><a href="/faq">Вопросы</a><a href="/support">Поддержка</a></div><div><strong>Документы</strong><a href="/privacy">Конфиденциальность</a><a href="/legal/offer">Оферта</a></div><div><strong>Исполнитель</strong><a href="/legal/operator">Сведения об исполнителе</a><span>ФИО: Муратов Ринат Ранисович</span><span>ИНН: 026007122114</span></div></footer>
 </body></html>'''
 
 
