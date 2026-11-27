@@ -1,4 +1,4 @@
-# web.py — v23.1 + desktop integration
+# web.py — v24.0 + desktop integration
 # ============================================================
 # Web-сервер: Flask + Socket.IO + шаблоны + пул воркеров
 # v22.5: библиотека — пагинация, свои колонки, без «Очистить»,
@@ -85,8 +85,8 @@ from email.mime.multipart import MIMEMultipart
 from io import BytesIO
 from html import escape as html_escape
 
-WEB_VERSION = '23.1'
-DESKTOP_RELEASE_VERSION = '0.3.1'
+WEB_VERSION = '24.0'
+DESKTOP_RELEASE_VERSION = '0.4.0'
 
 from flask import Flask, render_template_string, jsonify, request, session, redirect, url_for, send_file, Response, stream_with_context
 from flask_socketio import SocketIO, emit, join_room, leave_room
@@ -751,6 +751,7 @@ ADMIN_PASSWORD_FILE = os.path.join(DATA_FOLDER, '.admin_password')
 FAQ_FILE = os.path.join(DATA_FOLDER, 'faq.json')
 FAQ_CANDIDATES_FILE = os.path.join(DATA_FOLDER, 'faq_candidates.json')
 LOGIN_HISTORY_FILE = os.path.join(DATA_FOLDER, 'login_history.json')
+DESKTOP_DEVICES_FILE = os.path.join(DATA_FOLDER, 'desktop_devices.json')
 SHARES_FILE = os.path.join(DATA_FOLDER, 'shares.json')
 BLOCKED_IPS_FILE = os.path.join(DATA_FOLDER, 'blocked_ips.json')
 FSEM_HISTORY_INDEX_FILE = os.path.join(DATA_FOLDER, 'fsem_history.json')
@@ -3207,6 +3208,7 @@ def get_user_limit_info(user):
     ud = users.get(user, {})
     if os.environ.get('FSEM_DESKTOP') == '1' and ud.get('local_account'):
         return {
+            'unlimited': True,
             'limit': 1000000000, 'used': ud.get('searches', 0),
             'left': max(0, 1000000000 - ud.get('searches', 0)),
             'photos_used': ud.get('photos_used', 0),
@@ -9557,6 +9559,8 @@ def _mode_tabs(level1, level2=None):
 
 def _sidebar_html(active=''):
     def c(*xs): return 'nav-link active' if active in xs else 'nav-link'
+    desktop_settings = ('''<a href="fsem://settings" class="nav-link" data-tip="Настройки приложения"><svg viewBox="0 0 24 24"><path d="M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M2 14h4m4-6h4m4 8h4"/></svg><span>Настройки</span></a>'''
+                        if os.environ.get('FSEM_DESKTOP') == '1' else '')
     # session доступен только внутри HTTP-запроса; при сборке HTML-констант на импорте — нет
     demo_on_cls = ''
     try:
@@ -9602,6 +9606,7 @@ def _sidebar_html(active=''):
   <span class="demo-sb-short" title="Демо-режим">D</span>
 </div>
 <nav class="nav-section nav-bottom">
+{desktop_settings}
 <div class="sb-acc-wrap" id="sbAccWrap">
   <button type="button" class="nav-link sb-acc-btn" id="sbAccBtn" data-tip="Аккаунт" aria-haspopup="true" aria-expanded="false">
     <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 016-6h4a6 6 0 016 6v1"/></svg>
@@ -10562,7 +10567,9 @@ async function __loadSbTariff(){
     // Поэтому мы обновляем только то, что нашли.
     
     if(searchesEl) {
-      if (d.limit != null && d.limit > 0) {
+      if (d.unlimited) {
+        searchesEl.textContent = '∞';
+      } else if (d.limit != null && d.limit > 0) {
         searchesEl.textContent = (d.left != null ? d.left : 0) + '/' + d.limit;
       } else {
         searchesEl.textContent = (d.left != null ? d.left : 0) + '/∞';
@@ -14798,7 +14805,7 @@ async function loadTariff(){
         const r = await fetch('/api/limit_info');
         const d = await r.json();
         const badge = document.getElementById('sbTariffInfo');
-        document.getElementById('tSearches').textContent = d.left + '/' + d.limit;
+        document.getElementById('tSearches').textContent = d.unlimited ? '∞' : d.left + '/' + d.limit;
         document.getElementById('tDays').textContent = d.remaining_str || '—';
         badge.classList.remove('warn','expired');
         if (d.expired) badge.classList.add('expired');
@@ -16209,7 +16216,9 @@ function loadPhotoTariff(){
     
     if(tSearches) {
       // Показываем остаток/лимит. Если лимита нет (∞), пишем просто остаток.
-      if (d.limit != null && d.limit > 0) {
+      if (d.unlimited) {
+        tSearches.textContent = '∞';
+      } else if (d.limit != null && d.limit > 0) {
         tSearches.textContent = (d.left != null ? d.left : 0) + '/' + d.limit;
       } else {
         tSearches.textContent = (d.left != null ? d.left : 0) + '/∞';
@@ -23563,7 +23572,7 @@ async function loadProfileTariff(){
     const sEl = document.getElementById('ptSearches');
     const tEl = document.getElementById('ptTime');
     const uEl = document.getElementById('ptUntil');
-    if(sEl) sEl.textContent = (d.left != null ? d.left : '—') + ' / ' + (d.limit != null ? d.limit : '∞');
+    if(sEl) sEl.textContent = d.unlimited ? '∞' : (d.left != null ? d.left : '—') + ' / ' + (d.limit != null ? d.limit : '∞');
     if(tEl) tEl.textContent = d.remaining_str || '—';
     if(uEl) uEl.textContent = d.access_until ? d.access_until.slice(0, 10) : '—';
   }catch(e){}
@@ -26175,35 +26184,62 @@ DESKTOP_PAGE_HTML = '''<!doctype html><html lang="ru"><head>''' + COMMON_HEAD + 
 .desktop-actions{display:flex;gap:12px;flex-wrap:wrap;margin:28px 0 38px}
 .desktop-actions a{display:inline-flex;align-items:center;justify-content:center;padding:12px 18px;border-radius:11px;font-weight:700;text-decoration:none;border:1px solid var(--line-strong);color:var(--fg-0)}
 .desktop-actions a.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
-.desktop-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.desktop-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .desktop-grid article{background:var(--bg-1);border:1px solid var(--line);border-radius:15px;padding:20px}
 .desktop-grid h2{font-size:16px;margin:0 0 8px}.desktop-grid p{font-size:13px;margin:0}
+.desktop-grid svg,.desktop-actions svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.desktop-grid article>svg{margin-bottom:14px;color:var(--accent)}
+.desktop-actions a{gap:9px}
+.desktop-devices{margin-top:28px;border:1px solid var(--line);border-radius:15px;padding:20px;background:var(--bg-1)}
+.desktop-devices h2{font-size:16px;margin:0 0 8px}.desktop-devices p{font-size:13px;margin:0 0 12px}
+.desktop-device{display:flex;justify-content:space-between;gap:14px;padding:11px 0;border-top:1px solid var(--line);font-size:13px}
+.desktop-device small{color:var(--fg-3)}.desktop-device b{font-weight:600}.desktop-device .online{color:#63bd86}
 .desktop-version{font-size:12px!important;color:var(--fg-3)!important;margin-top:26px}
 @media(max-width:700px){.desktop-grid{grid-template-columns:1fr}.desktop-page{padding:30px 18px 60px}}
 </style></head><body>
 <main class="desktop-page">
   <a class="desktop-back" href="/">← На сайт</a>
   <div class="desktop-head"><span class="theme-logo" role="img" aria-label="Логотип"></span><h1>Помощник библиотекаря для Windows</h1></div>
-  <p>Сверка фонда, каталог, читатели и выдачи в отдельном окне. Выберите работу на устройстве или откройте свой аккаунт онлайн.</p>
+  <p>Сверка фонда, каталог, читатели и выдачи. Выберите, где запускать работу.</p>
   <div class="desktop-actions">
-    <a class="primary" href="fsem://open/online/app">Открыть онлайн в приложении</a>
-    <a href="fsem://open/local/app">Открыть на устройстве</a>
-    {% if download_ready %}<a href="/desktop/download">Скачать для Windows</a>{% endif %}
+    {% if download_ready %}<a class="primary" href="/desktop/download"><svg viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/></svg>Скачать для Windows</a>{% endif %}
   </div>
   <div class="desktop-grid">
-    <article><h2>Сверка</h2><p>Файл, фото или ссылка на облако; результат остаётся в выбранном режиме работы.</p></article>
-    <article><h2>Библиотека</h2><p>Каталог книг, читатели, выдачи и отчёты в том же интерфейсе.</p></article>
-    <article><h2>Режимы</h2><p>Переключение между локальной работой и сайтом находится в настройках приложения.</p></article>
+    <article><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 16h8M12 8v5m-2-2 2 2 2-2"/></svg><h2>На этом устройстве</h2><p>Сверка работает в установленном приложении. Данные хранятся на компьютере и доступны без сети.</p><p><a href="fsem://open/local/app/file">Открыть сверку в приложении</a></p></article>
+    <article><svg viewBox="0 0 24 24"><path d="M20 16.5a4.5 4.5 0 0 0-3.3-7.6A6 6 0 0 0 5 10a4 4 0 0 0 0 8h13a4 4 0 0 0 2-1.5Z"/></svg><h2>На сервере</h2><p>Сверка запускается на сайте и доступна из онлайн-аккаунта.</p><p><a href="/app/file">Открыть сверку на сайте</a></p></article>
   </div>
-  <p class="desktop-version">Версия приложения {{ desktop_version }} · версия сайта {{ web_version }}{% if not download_ready %} · сборка для скачивания ещё не опубликована{% endif %}</p>
-</main>''' + FOOTER + '''</body></html>'''
+  {% if show_devices %}<section class="desktop-devices"><h2>Мои приложения</h2><p>Статус появляется, когда приложение запущено и в нём выполнен вход в этот онлайн-аккаунт.</p><div id="desktopDevices">Проверяем устройства…</div></section>{% endif %}
+  <p class="desktop-version">Приложение {{ desktop_version }}{% if not download_ready %} · сборка для скачивания ещё не опубликована{% endif %}</p>
+</main>''' + FOOTER + '''<script>
+const devicesBox = document.getElementById('desktopDevices');
+if (devicesBox) {
+  async function refreshDevices() {
+    try {
+      const response = await fetch('/api/desktop/devices');
+      if (!response.ok) throw new Error();
+      const devices = await response.json();
+      devicesBox.replaceChildren();
+      if (!devices.length) { devicesBox.textContent = 'Подключённых приложений пока нет.'; return; }
+      for (const device of devices) {
+        const row = document.createElement('div'); row.className = 'desktop-device';
+        const label = document.createElement('b'); label.textContent = device.name;
+        const state = document.createElement('span'); state.className = device.online ? 'online' : '';
+        state.textContent = device.online ? 'В сети' : 'Не в сети · ' + device.last_seen;
+        row.append(label, state); devicesBox.append(row);
+      }
+    } catch { devicesBox.textContent = 'Не удалось проверить устройства.'; }
+  }
+  refreshDevices(); setInterval(refreshDevices, 30000);
+}
+</script></body></html>'''
 
 
 @app.route('/desktop')
 def desktop_page():
     release = os.path.join(DATA_FOLDER, 'releases', 'desktop', f'Pomoshchnik-bibliotekarya-{DESKTOP_RELEASE_VERSION}.zip')
     return render_template_string(DESKTOP_PAGE_HTML, desktop_version=DESKTOP_RELEASE_VERSION,
-                                  web_version=WEB_VERSION, download_ready=os.path.isfile(release))
+                                  web_version=WEB_VERSION, download_ready=os.path.isfile(release),
+                                  show_devices=check_auth_soft() and not is_demo())
 
 
 @app.route('/desktop/download')
@@ -27128,6 +27164,32 @@ _DASH_BODY = '''
 </main>
 '''
 
+_DASH_BODY_DESKTOP = '''
+<main class="dash desktop-dash">
+  <section class="d-hero">
+    <div><h1>Рабочее пространство</h1><p>Сверка фонда с ФСЭМ и учёт библиотеки.</p></div>
+  </section>
+  <section class="d-stats">
+    <a class="d-stat" href="/library"><b>{{ books_n }}</b><span>Книг в фонде</span></a>
+    <a class="d-stat" href="/library"><b>{{ hits }}</b><span>Совпадений с ФСЭМ</span></a>
+  </section>
+  <h2 class="d-h">Новая сверка</h2>
+  <section class="d-modes">
+    <a class="d-mode" href="/app/file"><div class="d-ico"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div><h3>По файлу</h3><p>Excel, Word, PDF или TXT.</p></a>
+    <a class="d-mode" href="/app/photo"><div class="d-ico"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></div><h3>По фото</h3><p>Распознать книги на полке.</p></a>
+    <a class="d-mode" href="/app/cloud"><div class="d-ico"><path d="M18 10h-1.26A8 8 0 109 20h9a5 5 0 000-10z"/></div><h3>Из облака</h3><p>Проверить файл по ссылке.</p></a>
+  </section>
+  <section class="d-cols">
+    <div class="d-panel"><h2>Последние сверки</h2>
+      {% if hist %}{% for h in hist %}<button type="button" class="d-hist" onclick="openHist({{ h.idx }})"><span class="d-hist-n">{{ h.name }}</span><span class="d-hist-m">{{ h.when }} · найдено: {{ h.found }}</span></button>{% endfor %}
+      {% else %}<div class="d-empty">Здесь появятся результаты после первой сверки.</div>{% endif %}
+    </div>
+    <div class="d-panel d-lib"><div class="d-ico"><svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg></div><h2 style="margin:0"><a class="d-lib-title" href="/library">Библиотека</a></h2><p>Книги, читатели и выдачи в одном месте.</p><div class="d-chips"><a href="/library?tab=books">Книги</a><a href="/library?tab=readers">Читатели</a><a href="/library?tab=loans">Выдачи</a></div></div>
+  </section>
+  <p class="d-foot">База ФСЭМ: {{ fsem_date }}</p>
+</main>
+'''
+
 _DASH_JS = '''<script>
 window.__FSEM_USER = {{ uname|tojson }};
 (function(){
@@ -27258,7 +27320,8 @@ def app_page():
                 '<title>Главная — {{ brand }}</title><style>' + _DASH_CSS + '</style></head>'
                 '<body class="has-sidebar">'
                 + _sidebar_html('app') + _mode_tabs('app', 'none')
-                + _DASH_BODY + FOOTER + _SIDEBAR_JS + _DASH_JS + '</body></html>')
+                + (_DASH_BODY_DESKTOP if os.environ.get('FSEM_DESKTOP') == '1' else _DASH_BODY)
+                + FOOTER + _SIDEBAR_JS + _DASH_JS + '</body></html>')
         dash = dash.replace('</body>', '<script>window.__FSEM_DEMO=true;</script></body>')
         return render_template_string(
             dash, uname='Гость (демо)', left=left,
@@ -27302,8 +27365,8 @@ def app_page():
             '<title>Главная — {{ brand }}</title><style>' + _DASH_CSS + '</style></head>'
             '<body class="has-sidebar">'
             + _sidebar_html('app') + _mode_tabs('app', 'none')
-            + _DASH_BODY
-            + '<script>window.__FSEM_NEED_TOUR = ' + ('true' if need_tour else 'false') + ';</script>'
+            + (_DASH_BODY_DESKTOP if os.environ.get('FSEM_DESKTOP') == '1' else _DASH_BODY)
+            + '<script>window.__FSEM_NEED_TOUR = ' + ('true' if need_tour and os.environ.get('FSEM_DESKTOP') != '1' else 'false') + ';</script>'
             + FOOTER + _SIDEBAR_JS + _DASH_JS + '</body></html>')
     return render_template_string(
         dash, uname=user, left=left,
@@ -34524,6 +34587,52 @@ def api_desktop_version():
     release = os.path.join(DATA_FOLDER, 'releases', 'desktop', f'Pomoshchnik-bibliotekarya-{DESKTOP_RELEASE_VERSION}.zip')
     return jsonify({'web_version': WEB_VERSION, 'desktop_version': DESKTOP_RELEASE_VERSION,
                     'desktop_download_ready': os.path.isfile(release), 'desktop_sync': True})
+
+
+@app.route('/api/desktop/devices', methods=['GET', 'POST'])
+def api_desktop_devices():
+    if not check_auth_soft() or is_demo():
+        return jsonify({'error': 'Войдите в аккаунт'}), 401
+    user = session['user']
+    now = time.time()
+    if request.method == 'POST':
+        if request.headers.get('X-Desktop-Device') != '1':
+            return jsonify({'error': 'Недопустимый запрос'}), 403
+        origin = request.headers.get('Origin')
+        if origin and origin.rstrip('/') != request.host_url.rstrip('/'):
+            return jsonify({'error': 'Недопустимый источник'}), 403
+        if request.content_length and request.content_length > 2048:
+            return jsonify({'error': 'Слишком большой запрос'}), 413
+        data = request.get_json(silent=True) or {}
+        device_id = data.get('id', '')
+        version = data.get('version', '')
+        if not isinstance(device_id, str) or not re.fullmatch(r'[0-9a-f-]{36}', device_id):
+            return jsonify({'error': 'Некорректный идентификатор'}), 400
+        if not isinstance(version, str) or not re.fullmatch(r'[0-9A-Za-z.+-]{1,24}', version):
+            return jsonify({'error': 'Некорректная версия'}), 400
+        with action_lock:
+            all_devices = load_json(DESKTOP_DEVICES_FILE, {})
+            devices = all_devices.get(user, {})
+            devices = {key: value for key, value in devices.items()
+                       if isinstance(value, dict) and now - float(value.get('last_seen', 0)) < 30 * 86400}
+            old = devices.get(device_id, {})
+            devices[device_id] = {'version': version, 'last_seen': now,
+                                  'last_sync': now if data.get('synced') is True else old.get('last_sync')}
+            all_devices[user] = dict(sorted(devices.items(), key=lambda item: item[1]['last_seen'], reverse=True)[:20])
+            save_json(DESKTOP_DEVICES_FILE, all_devices)
+        return jsonify({'ok': True})
+    with action_lock:
+        devices = load_json(DESKTOP_DEVICES_FILE, {}).get(user, {})
+    result = [{'id': key, 'name': 'Приложение Windows · ' + key[-6:],
+               'version': value.get('version', ''),
+               'online': now - float(value.get('last_seen', 0)) < 100,
+               'last_seen': datetime.fromtimestamp(float(value.get('last_seen', 0))).strftime('%d.%m.%Y %H:%M'),
+               'last_sync': (datetime.fromtimestamp(float(value['last_sync'])).strftime('%d.%m.%Y %H:%M')
+                             if value.get('last_sync') else None)}
+              for key, value in devices.items() if isinstance(value, dict)
+              and now - float(value.get('last_seen', 0)) < 30 * 86400]
+    result.sort(key=lambda item: item['last_seen'], reverse=True)
+    return jsonify(result[:20])
 
 
 @app.route('/api/desktop/snapshot', methods=['GET', 'POST'])

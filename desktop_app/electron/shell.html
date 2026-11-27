@@ -4,61 +4,32 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Помощник библиотекаря</title>
   <style>
-    :root{font-family:Inter,'Segoe UI',Arial,sans-serif;color-scheme:dark;--bg:#0b1710;--line:#294535;--fg:#e8f4eb;--muted:#91af99;--hover:#1e3527}
-    :root[data-theme=dark]{--bg:#101820;--line:#314050;--fg:#e8eef5;--muted:#9aaabb;--hover:#243241}
-    :root[data-theme=light]{color-scheme:light;--bg:#fff;--line:#d6e6da;--fg:#111d15;--muted:#4d7656;--hover:#edf6ef}
+    :root{font-family:Inter,'Segoe UI',Arial,sans-serif;color-scheme:dark;--bg:#0b1710;--line:#294535;--fg:#e8f4eb;--hover:#1e3527}
+    :root[data-theme=dark]{--bg:#101820;--line:#314050;--fg:#e8eef5;--hover:#243241}
+    :root[data-theme=light]{color-scheme:light;--bg:#fff;--line:#d6e6da;--fg:#111d15;--hover:#edf6ef}
     *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg)}
-    .bar{height:48px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);padding-left:14px;-webkit-app-region:drag;user-select:none}
+    .bar{height:48px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line);padding-left:14px;-webkit-app-region:drag;user-select:none}
     .logo{width:30px;height:30px;object-fit:contain;flex:none}.brand{font-size:13px;font-weight:700;white-space:nowrap}
-    .status{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .mode{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:4px 8px;white-space:nowrap}
     .spacer{flex:1}.actions{height:100%;display:flex;-webkit-app-region:no-drag}
-    .workspace{display:flex;align-items:center;gap:4px;-webkit-app-region:no-drag}
-    .workspace button{width:auto;height:32px;padding:0 11px;border-radius:8px;font-size:12px;font-weight:600;color:var(--muted)}
-    .workspace button:hover,.workspace button.active{background:var(--hover);color:var(--fg)}
-    .workspace button:focus-visible,.actions button:focus-visible{outline:2px solid var(--fg);outline-offset:-2px}
-    .workspace .settings{width:34px;padding:0;margin-left:6px;color:var(--fg);display:grid;place-items:center}
-    .workspace .settings svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-    @media(max-width:1000px){.workspace .wide{display:none}.status{display:none}}
-    button{width:44px;height:100%;border:0;background:transparent;color:var(--fg);font:16px 'Segoe UI',Arial,sans-serif;cursor:pointer}
-    .actions button svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-    button:hover{background:var(--hover)}button[data-action=close]:hover{background:#b83139;color:#fff}
+    button{width:46px;height:100%;border:0;background:transparent;color:var(--fg);cursor:pointer;display:grid;place-items:center}
+    button svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+    button:hover{background:var(--hover)}button:focus-visible{outline:2px solid var(--fg);outline-offset:-2px}
+    button[data-action=close]:hover{background:#b83139;color:#fff}
   </style>
 </head>
 <body>
   <div class="bar">
     <img class="logo" id="logo" src="../../data/logo/themes/green.png" alt="">
     <span class="brand">Помощник библиотекаря</span>
-    <span class="mode" id="mode">Локально · загрузка…</span>
-    <span class="status" id="status">Запуск актуальной версии…</span>
     <span class="spacer"></span>
-    <nav class="workspace" aria-label="Разделы приложения">
-      <button data-page="/app" class="wide" title="Главная">Главная</button>
-      <button data-page="/app/file" class="wide" title="Сверка">Сверка</button>
-      <button data-page="/library" class="wide" title="Библиотека">Библиотека</button>
-      <button id="settings" class="settings" title="Настройки" aria-label="Настройки"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l1.3 1.8 2.2.4 1.9-1 2.1 2.1-1 1.9.4 2.2 1.8 1.1-1.8 1.3-.4 2.2 1 1.9-2.1 2.1-1.9-1-2.2.4-1.3 1.8-1.1-1.8-2.2-.4-1.9 1-2.1-2.1 1-1.9-.4-2.2-1.8-1.3 1.8-1.1.4-2.2-1-1.9 2.1-2.1 1.9 1 2.2-.4z"/><circle cx="12" cy="12" r="3"/></svg></button>
-    </nav>
     <div class="actions">
-      <button data-action="minimize" aria-label="Свернуть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
-      <button data-action="maximize" aria-label="Развернуть"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="1"/></svg></button>
-      <button data-action="close" aria-label="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+      <button data-action="minimize" aria-label="Свернуть" title="Свернуть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+      <button data-action="maximize" aria-label="Развернуть" title="Развернуть"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="1"/></svg></button>
+      <button data-action="close" aria-label="Закрыть" title="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
     </div>
   </div>
   <script>
     document.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', () => window.desktopWindow.action(button.dataset.action)));
-    document.querySelectorAll('[data-page]').forEach(button => button.addEventListener('click', () => window.desktopWindow.navigate(button.dataset.page)));
-    document.getElementById('settings').addEventListener('click', () => window.desktopWindow.openSettings());
-    window.desktopWindow.onStatus(message => document.getElementById('status').textContent = message);
-    let selectedMode = 'local', localVersion = '…', onlineVersion = '…';
-    const showVersion = () => document.getElementById('mode').textContent = selectedMode === 'online'
-      ? `Онлайн · сайт ${onlineVersion}` : `Локально · сайт ${localVersion}`;
-    window.desktopWindow.onMode(mode => { selectedMode = mode; showVersion(); });
-    window.desktopWindow.onVersions(versions => { localVersion = versions.local; onlineVersion = versions.online; showVersion(); });
-    document.addEventListener('keydown', event => {
-      if (!event.ctrlKey || event.altKey || event.shiftKey) return;
-      const pages = {'1':'/app','2':'/app/file','3':'/library'};
-      if (pages[event.key]) { event.preventDefault(); window.desktopWindow.navigate(pages[event.key]); }
-    });
     window.desktopWindow.onTheme(theme => {
       if (!['green','dark','light'].includes(theme)) theme = 'green';
       document.documentElement.dataset.theme = theme;

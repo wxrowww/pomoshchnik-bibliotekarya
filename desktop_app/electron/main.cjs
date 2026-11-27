@@ -4,20 +4,41 @@ const {createServer} = require('net');
 const http = require('http');
 const path = require('path');
 const fs = require('fs');
+const {randomUUID} = require('crypto');
 const ROOT = path.resolve(__dirname, '../..');
 const ONLINE = 'https://sverka-fsem.ru';
 const BACKEND_EXE = path.join(ROOT, 'desktop_app/backend_bin/FSEMBackend.exe');
 const DESKTOP_VERSION = require('./package.json').version;
 const BAR_HEIGHT = 48;
 const desktopSiteCSS = `
+  #__cookieBanner, #aiFab, .site-footer, .nav-tariff-info,
+  .nav-sidebar a[href="/tariff"], .nav-sidebar .desktop-open-link,
+  .nav-sidebar a[href="/messenger"], .nav-sidebar a[href="/notifications"],
+  .nav-sidebar a[href="/faq"], .demo-sb-badge { display: none !important; }
+  .nav-brand-row { display: none !important; }
+  .nav-sidebar { background: var(--bg-1, #101b16) !important; }
+  .nav-section.nav-top { padding: 18px 10px !important; gap: 4px !important; }
+  .nav-sidebar .sb-title { padding-left: 12px !important; }
+  .nav-sidebar .nav-link { border-radius: 10px !important; min-height: 41px; }
+  .nav-sidebar .nav-link.active { box-shadow: none !important; }
+  .desktop-presence { margin: auto 12px 8px; padding: 10px 12px; border: 1px solid var(--line);
+    border-radius: 10px; color: var(--fg-2); font-size: 12px; display: flex; align-items: center; gap: 9px; }
+  .desktop-presence::before { content: ''; width: 7px; height: 7px; flex: none; border-radius: 50%; background: #68c58a; }
+  @media (min-width: 901px) {
+    .nav-sidebar { width: 226px !important; }
+    body.has-sidebar { padding-left: 226px !important; }
+  }
   .lp-header .lp-brand { display: none !important; }
   .lp-header .lp-nav { justify-content: space-between !important; }
-  .nav-brand-row .nav-brand { display: none !important; }
-  .nav-brand-row { justify-content: flex-end !important; }
-  .nav-sidebar a[href="/stats"], .nav-sidebar a[href="/messenger"],
-  .nav-sidebar a[href="/notifications"], .nav-sidebar a[href="/faq"] { display: none !important; }
-  .nav-sidebar .desktop-open-link { display: none !important; }
-  .d-memo, .site-footer { display: none !important; }
+  .d-memo { display: none !important; }
+  .desktop-dash { max-width: 1120px !important; padding: 28px 30px 48px !important; }
+  .desktop-dash .d-hero { min-height: 0; padding: 2px 0 22px !important; margin-bottom: 18px !important;
+    background: none !important; border: 0 !important; box-shadow: none !important; }
+  .desktop-dash .d-hero h1 { font-size: 27px; }
+  .desktop-dash .d-stats { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; margin-bottom: 28px; }
+  .desktop-dash .d-stat, .desktop-dash .d-mode, .desktop-dash .d-panel {
+    background: var(--bg-1) !important; box-shadow: none !important; border-radius: 14px !important; }
+  .desktop-dash .d-mode { min-height: 142px !important; }
   .ac-grid2 { grid-template-columns: minmax(0, 1fr) !important; }
   .ac-wrap { max-width: 1100px !important; padding: 24px 26px 64px !important; }
   .ac-top { padding-right: 0 !important; margin-bottom: 20px !important; }
@@ -30,6 +51,7 @@ const desktopSiteCSS = `
   body:has(.setup-wrap) #aiFab { display: none !important; }
   body:has(.setup-wrap) .setup-wrap { padding-bottom: 150px !important; }
   @media (max-width: 850px) {
+    .desktop-dash { padding: 20px 16px 40px !important; }
     .ac-wrap { padding: 16px 14px 40px !important; }
     .ac-stats { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
     .ac-panel:not([style*="padding:0"]) { padding: 15px !important; }
@@ -57,6 +79,30 @@ function newerVersion(candidate, installed) {
   return false;
 }
 let pendingLink = null;
+let deviceId;
+function getDeviceId() {
+  if (deviceId) return deviceId;
+  const file = path.join(app.getPath('userData'), 'device-id.txt');
+  try { deviceId = fs.readFileSync(file, 'utf8').trim(); } catch {}
+  if (!/^[0-9a-f-]{36}$/.test(deviceId || '')) {
+    deviceId = randomUUID();
+    fs.mkdirSync(path.dirname(file), {recursive: true});
+    fs.writeFileSync(file, deviceId, {flag: 'w', mode: 0o600});
+  }
+  return deviceId;
+}
+async function heartbeat(synced = false) {
+  const cookies = await session.defaultSession.cookies.get({url: ONLINE});
+  if (!cookies.length) return;
+  const response = await fetch(ONLINE + '/api/desktop/devices', {
+    method: 'POST', signal: AbortSignal.timeout(7000),
+    headers: {'Content-Type': 'application/json', 'X-Desktop-Device': '1',
+      Cookie: cookies.map(cookie => `${cookie.name}=${cookie.value}`).join('; ')},
+    body: JSON.stringify({id: getDeviceId(), version: DESKTOP_VERSION, synced})
+  });
+  if (!response.ok && response.status !== 401 && response.status !== 404)
+    throw new Error(`Device heartbeat: ${response.status}`);
+}
 function restoreMode() {
   // Always start with the bundled site. The published site can lag behind.
   mode = 'local';
@@ -65,7 +111,9 @@ function restoreMode() {
 function handleAppLink(raw) {
   try {
     const url = new URL(raw);
-    if (url.protocol !== 'fsem:' || url.hostname !== 'open') return false;
+    if (url.protocol !== 'fsem:') return false;
+    if (url.hostname === 'settings') { if (window && !window.isDestroyed()) openSettings(); return true; }
+    if (url.hostname !== 'open') return false;
     const parts = url.pathname.split('/').filter(Boolean);
     const selected = parts.shift();
     if (!['local', 'online'].includes(selected)) return false;
@@ -176,6 +224,7 @@ async function syncData() {
     const merged = mergeSnapshots(local, online);
     await snapshotRequest(ONLINE, 'POST', merged);
     await snapshotRequest(siteOrigin, 'POST', merged);
+    heartbeat(true).catch(() => {});
     setStatus(`Синхронизировано: ${merged.books.length} книг, ${merged.readers.length} читателей, ${merged.loans.length} выдач`);
   } catch (error) {
     setStatus(`Синхронизация: ${error.message}`);
@@ -190,6 +239,21 @@ function setStatus(message) {
   currentStatus = message;
   for (const target of [window, settingsWindow])
     if (target && !target.isDestroyed()) target.webContents.send('desktop-status', message);
+}
+function showStartupError(error) {
+  const detail = String(error && error.message || 'Неизвестная ошибка').slice(0, 240)
+    .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const page = `<!doctype html><html lang="ru"><meta charset="utf-8"><style>
+    body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1710;color:#e8f4eb;font:14px 'Segoe UI',Arial,sans-serif}
+    main{max-width:520px;padding:36px;border:1px solid #294535;border-radius:18px;background:#12231a}
+    h1{font-size:22px;margin:0 0 12px}p{color:#a7c2ad;line-height:1.6;margin:0 0 12px}
+    small{color:#87a691;overflow-wrap:anywhere}
+  </style><main><h1>Не удалось запустить приложение</h1>
+    <p>Закройте окно и откройте приложение снова. Если ошибка повторится, сохраните её текст для диагностики.</p>
+    <small>${detail}</small></main></html>`;
+  if (siteView && !siteView.webContents.isDestroyed())
+    siteView.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(page)).catch(() => {});
+  setStatus('Ошибка запуска: ' + String(error && error.message || 'неизвестная ошибка'));
 }
 function syncTheme() {
   if (!siteLoaded || themeSyncPending || !siteView || siteView.webContents.isDestroyed()) return;
@@ -255,6 +319,23 @@ function createWindow() {
     siteLoaded = true;
     siteView.webContents.insertCSS(desktopSiteCSS).catch(() => {});
     siteView.webContents.executeJavaScript(`
+      try { localStorage.setItem('fsem_sb_collapsed', '0'); } catch (_) {}
+      document.body.classList.remove('sb-collapsed');
+      const bottom = document.querySelector('.nav-section.nav-bottom');
+      if (bottom) {
+        if (!bottom.querySelector('a[href="fsem://settings"]')) {
+          const link = document.createElement('a');
+          link.href = 'fsem://settings'; link.className = 'nav-link';
+          link.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M2 14h4m4-6h4m4 8h4"/></svg><span>Настройки</span>';
+          bottom.prepend(link);
+        }
+        const sidebar = bottom.closest('.nav-sidebar');
+        if (sidebar && !sidebar.querySelector('.desktop-presence')) {
+          const badge = document.createElement('div'); badge.className = 'desktop-presence';
+          badge.textContent = ${JSON.stringify(mode)} === 'local' ? 'На этом устройстве' : 'На сайте';
+          sidebar.insertBefore(badge, bottom);
+        }
+      }
       if (location.pathname === '/login') {
         const hint = document.querySelector('.hint-box');
         if (hint && hint.textContent.trim().startsWith('Что это?')) hint.remove();
@@ -282,7 +363,7 @@ function createWindow() {
   });
   const timer = setInterval(syncTheme, 1200);
   window.on('closed', () => clearInterval(timer));
-  startSite().catch(error => setStatus(`Ошибка запуска: ${error.message}`));
+  startSite().catch(showStartupError);
 }
 function openSettings() {
   if (settingsWindow && !settingsWindow.isDestroyed()) { settingsWindow.focus(); return; }
@@ -339,6 +420,9 @@ app.whenReady().then(() => {
     navigate('/app');
   });
   ipcMain.on('desktop-open-data', () => shell.openPath(path.join(app.getPath('userData'), 'local-data')));
+  const presenceTimer = setInterval(() => heartbeat().catch(() => {}), 45000);
+  setTimeout(() => heartbeat().catch(() => {}), 12000);
+  app.on('before-quit', () => clearInterval(presenceTimer));
   createWindow();
 });
 app.on('before-quit', () => { if (server && !server.killed) server.kill(); });

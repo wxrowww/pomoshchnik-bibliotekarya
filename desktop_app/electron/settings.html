@@ -8,44 +8,50 @@
     :root[data-theme=dark]{--bg:#101820;--card:#192631;--line:#344454;--fg:#e8eef5;--muted:#a4b2c0;--accent:#80b9a4;--hover:#283847}
     :root[data-theme=light]{color-scheme:light;--bg:#fff;--card:#f4f9f5;--line:#d6e6da;--fg:#111d15;--muted:#51725a;--accent:#39865a;--hover:#e9f4ec}
     *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg)}
-    header{height:52px;display:flex;align-items:center;padding:0 15px;border-bottom:1px solid var(--line);-webkit-app-region:drag}
-    header img{width:28px;height:28px;object-fit:contain;margin-right:10px}header strong{font-size:14px}header button{margin-left:auto;-webkit-app-region:no-drag}
-    main{height:calc(100vh - 52px);overflow:auto;padding:20px 22px}h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:20px 0 9px}h2:first-child{margin-top:0}
-    main::-webkit-scrollbar{width:7px}main::-webkit-scrollbar-thumb{background:var(--line);border-radius:7px}a{color:var(--accent)}
-    p{color:var(--muted);line-height:1.5;margin:9px 0 0}button{font:inherit;color:var(--fg);cursor:pointer}
-    .close{border:0;background:transparent;width:32px;height:32px;border-radius:8px;font-size:20px}.close:hover{background:var(--hover)}
-    .seg{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:4px;background:var(--card);border:1px solid var(--line);border-radius:11px}
-    .seg button{border:0;background:transparent;border-radius:8px;padding:10px}.seg button.on{background:var(--hover);color:var(--accent);font-weight:700}
-    .row{width:100%;display:flex;align-items:center;justify-content:space-between;text-align:left;padding:12px 13px;margin:6px 0;border:1px solid var(--line);border-radius:10px;background:var(--card)}
-    .row:hover{background:var(--hover)}.row span:last-child{color:var(--muted)}
-    .sync{width:100%;margin-top:10px;background:var(--accent);color:#07140c;border:0;border-radius:10px;padding:12px;font-weight:700}
-    .status{min-height:38px;overflow-wrap:anywhere}
-    .version{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line)}
-    .version span{color:var(--muted)}.version b{font-weight:600}.check{width:100%;margin-top:10px;padding:9px;border:1px solid var(--line);border-radius:9px;background:var(--card)}.check:hover{background:var(--hover)}
+    header{height:52px;display:flex;align-items:center;padding:0 16px;border-bottom:1px solid var(--line);-webkit-app-region:drag}
+    header img{width:28px;height:28px;object-fit:contain;margin-right:10px}header strong{font-size:14px}
+    button{font:inherit;color:var(--fg);cursor:pointer}button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+    .close{margin-left:auto;-webkit-app-region:no-drag;border:0;background:transparent;width:32px;height:32px;border-radius:8px;display:grid;place-items:center}.close:hover{background:var(--hover)}
+    .close svg,.chevron{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+    main{height:calc(100vh - 52px);overflow:auto;padding:20px 22px 24px}main::-webkit-scrollbar{width:7px}main::-webkit-scrollbar-thumb{background:var(--line);border-radius:7px}
+    h2{font-size:11px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);margin:22px 0 10px}h2:first-child{margin-top:0}
+    p{color:var(--muted);line-height:1.5;margin:9px 0 0}a{color:var(--accent)}
+    .seg{display:grid;grid-template-columns:1fr 1fr;gap:5px;padding:4px;background:var(--card);border:1px solid var(--line);border-radius:11px}
+    .seg button{border:0;background:transparent;border-radius:8px;padding:11px}.seg button.on{background:var(--hover);color:var(--accent);font-weight:700}
+    .row{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;padding:12px 13px;margin:6px 0;border:1px solid var(--line);border-radius:10px;background:var(--card);text-decoration:none;color:var(--fg)}
+    .row:hover{background:var(--hover)}.row .chevron{color:var(--muted);flex:none}
+    .primary{width:100%;margin-top:14px;background:var(--accent);color:#07140c;border:0;border-radius:10px;padding:12px;font-weight:700}
+    .status{min-height:22px;overflow-wrap:anywhere;font-size:12px}
+    details{border-top:1px solid var(--line);margin-top:16px;padding-top:14px}summary{cursor:pointer;font-weight:650;list-style:none;display:flex;align-items:center;justify-content:space-between;padding:4px 0}summary::-webkit-details-marker{display:none}details[open] summary .chevron{transform:rotate(90deg)}
+    .version{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line)}.version span{color:var(--muted)}.version b{font-weight:600}
+    .check{width:100%;margin-top:10px;padding:9px;border:1px solid var(--line);border-radius:9px;background:var(--card)}.check:hover{background:var(--hover)}
+    .legal{font-size:12px;margin-top:18px}
   </style>
 </head>
 <body>
-  <header><img id="logo" src="../../data/logo/themes/green.png" alt=""><strong>Настройки</strong><button class="close" id="close" aria-label="Закрыть">×</button></header>
+  <header><img id="logo" src="../../data/logo/themes/green.png" alt=""><strong>Настройки</strong><button class="close" id="close" aria-label="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button></header>
   <main>
     <h2>Где работать</h2>
-    <div class="seg"><button id="local">На устройстве</button><button id="online">Онлайн</button></div>
-    <p>Локальные данные доступны без соединения. Онлайн режим открывает аккаунт на сайте.</p>
+    <div class="seg"><button id="local">На устройстве</button><button id="online">На сайте</button></div>
+    <p>На устройстве данные доступны без сети. Режим сайта открывает опубликованную версию и ваш онлайн-аккаунт.</p>
     <h2>Данные</h2>
-    <button class="row" data-page="/profile"><span>Аккаунт и профиль</span><span>›</span></button>
-    <button class="row" data-page="/stats"><span>Подробная статистика</span><span>›</span></button>
-    <button class="row" data-page="/notifications"><span>Уведомления</span><span>›</span></button>
-    <button class="row" data-page="/messenger"><span>Сообщения</span><span>›</span></button>
-    <button class="row" data-page="/faq"><span>Помощь</span><span>›</span></button>
-    <button class="sync" id="sync">Синхронизировать данные</button>
-    <button class="row" id="openData"><span>Открыть папку локальных данных</span><span>›</span></button>
+    <button class="row" id="openData"><span>Папка локальных данных</span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+    <button class="primary" id="sync">Синхронизировать</button>
     <p class="status" id="status"></p>
-    <h2>Версии</h2>
-    <div class="version"><span>Приложение</span><b id="desktopVersion">…</b></div>
-    <div class="version"><span>Сайт на устройстве</span><b id="localVersion">…</b></div>
-    <div class="version"><span>Опубликованный сайт</span><b id="onlineVersion">…</b></div>
-    <button class="check" id="checkVersions">Проверить версии</button>
-    <button class="sync" id="downloadUpdate" hidden>Скачать новую версию</button>
-    <p><a href="#" id="legal">Сведения об исполнителе</a> · <a href="#" id="privacy">Конфиденциальность</a></p>
+    <details><summary>Дополнительно <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
+      <button class="row" data-page="/profile"><span>Аккаунт</span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+      <button class="row" data-page="/stats"><span>Статистика</span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+      <button class="row" data-page="/notifications"><span>Уведомления</span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+      <button class="row" data-page="/messenger"><span>Сообщения</span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+      <button class="row" data-page="/faq"><span>Помощь</span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+      <h2>Версии</h2>
+      <div class="version"><span>Приложение</span><b id="desktopVersion">…</b></div>
+      <div class="version"><span>Встроенная версия</span><b id="localVersion">…</b></div>
+      <div class="version"><span>Сайт</span><b id="onlineVersion">…</b></div>
+      <button class="check" id="checkVersions">Проверить обновления</button>
+      <button class="primary" id="downloadUpdate" hidden>Скачать обновление</button>
+      <p class="legal"><a href="#" id="legal">Исполнитель</a> · <a href="#" id="privacy">Конфиденциальность</a></p>
+    </details>
   </main>
   <script>
     const api = window.desktopWindow;
@@ -59,10 +65,7 @@
     document.querySelectorAll('[data-page]').forEach(button => button.onclick = () => { api.navigate(button.dataset.page); api.closeSettings(); });
     document.getElementById('legal').onclick = event => { event.preventDefault(); api.navigate('/legal/operator'); api.closeSettings(); };
     document.getElementById('privacy').onclick = event => { event.preventDefault(); api.navigate('/privacy'); api.closeSettings(); };
-    api.onMode(mode => {
-      document.getElementById('local').classList.toggle('on', mode === 'local');
-      document.getElementById('online').classList.toggle('on', mode === 'online');
-    });
+    api.onMode(mode => { document.getElementById('local').classList.toggle('on', mode === 'local'); document.getElementById('online').classList.toggle('on', mode === 'online'); });
     api.onStatus(message => document.getElementById('status').textContent = message);
     api.onVersions(versions => {
       document.getElementById('desktopVersion').textContent = versions.desktop;
@@ -70,11 +73,7 @@
       document.getElementById('onlineVersion').textContent = versions.online;
       document.getElementById('downloadUpdate').hidden = !versions.updateReady;
     });
-    api.onTheme(theme => {
-      if (!['green','dark','light'].includes(theme)) theme = 'green';
-      document.documentElement.dataset.theme = theme;
-      document.getElementById('logo').src = `../../data/logo/themes/${theme}.png`;
-    });
+    api.onTheme(theme => { if (!['green','dark','light'].includes(theme)) theme = 'green'; document.documentElement.dataset.theme = theme; document.getElementById('logo').src = `../../data/logo/themes/${theme}.png`; });
   </script>
 </body>
 </html>
