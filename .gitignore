@@ -26,3 +26,16 @@ tmp_*.py
 .idea/
 Thumbs.db
 desktop.ini
+
+# Working copies and backup files
+web*.bak*
+web.py.bak*
+web123*.py
+"web (1).py"
+*.bak
+*.bak-*
+*.backup
+*.zip
+*.rar
+ROUTES.txt
+sverka-fsem.ru*

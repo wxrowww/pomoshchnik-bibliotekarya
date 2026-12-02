@@ -8,4 +8,4 @@ if [ -d "venv" ]; then
   source venv/bin/activate
 fi
 echo "Запуск sverka-fsem.ru (порт из .env)..."
-exec "$PY" web.py
+exec "$PY" 'web (1).py'

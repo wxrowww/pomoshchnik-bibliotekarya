@@ -4,47 +4,64 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Настройки</title>
   <style>
-    :root{font:13px 'Segoe UI',Arial,sans-serif;color-scheme:dark;--bg:#0b1710;--card:#12231a;--line:#294535;--fg:#e8f4eb;--muted:#9bb5a2;--accent:#6dc28d;--hover:#1b3325}
+    :root{font:16px 'Segoe UI',Arial,sans-serif;color-scheme:dark;--bg:#0b1710;--card:#12231a;--line:#294535;--fg:#e8f4eb;--muted:#9bb5a2;--accent:#6dc28d;--hover:#1b3325}
     :root[data-theme=dark]{--bg:#101820;--card:#192631;--line:#344454;--fg:#e8eef5;--muted:#a4b2c0;--accent:#80b9a4;--hover:#283847}
     :root[data-theme=light]{color-scheme:light;--bg:#fff;--card:#f4f9f5;--line:#d6e6da;--fg:#111d15;--muted:#51725a;--accent:#39865a;--hover:#e9f4ec}
     *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg)}
     header{height:52px;display:flex;align-items:center;padding:0 16px;border-bottom:1px solid var(--line);-webkit-app-region:drag}
-    header img{width:28px;height:28px;object-fit:contain;margin-right:10px}header strong{font-size:14px}
+    header img{width:28px;height:28px;object-fit:contain;margin-right:10px}header strong{font-size:15px}
     button{font:inherit;color:var(--fg);cursor:pointer}button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
     .close{margin-left:auto;-webkit-app-region:no-drag;border:0;background:transparent;width:32px;height:32px;border-radius:8px;display:grid;place-items:center}.close:hover{background:var(--hover)}
     .close svg,.chevron{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
     main{height:calc(100vh - 52px);overflow:auto;padding:20px 22px 24px}main::-webkit-scrollbar{width:7px}main::-webkit-scrollbar-thumb{background:var(--line);border-radius:7px}
-    h2{font-size:11px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);margin:22px 0 10px}h2:first-child{margin-top:0}
+    h2{font-size:14px;color:var(--fg);margin:24px 0 10px}h2:first-child{margin-top:0}
     p{color:var(--muted);line-height:1.5;margin:9px 0 0}a{color:var(--accent)}
     .seg{display:grid;grid-template-columns:1fr 1fr;gap:5px;padding:4px;background:var(--card);border:1px solid var(--line);border-radius:11px}
     .seg button{border:0;background:transparent;border-radius:8px;padding:11px}.seg button.on{background:var(--hover);color:var(--accent);font-weight:700}.seg button:disabled{opacity:.45;cursor:not-allowed}
     .row{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;padding:12px 13px;margin:6px 0;border:1px solid var(--line);border-radius:10px;background:var(--card);text-decoration:none;color:var(--fg)}
-    .row:hover{background:var(--hover)}.row .chevron{color:var(--muted);flex:none}
+    .row:hover{background:var(--hover)}.row .chevron{color:var(--muted);flex:none}.row[hidden]{display:none}
     .primary{width:100%;margin-top:14px;background:var(--accent);color:#07140c;border:0;border-radius:10px;padding:12px;font-weight:700}
-    .status{min-height:22px;overflow-wrap:anywhere;font-size:12px}
+    .status{min-height:22px;overflow-wrap:anywhere;font-size:14px}
     details{border-top:1px solid var(--line);margin-top:16px;padding-top:14px}summary{cursor:pointer;font-weight:650;list-style:none;display:flex;align-items:center;justify-content:space-between;padding:4px 0}summary::-webkit-details-marker{display:none}details[open] summary .chevron{transform:rotate(90deg)}
     .version{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line)}.version span{color:var(--muted)}.version b{font-weight:600}
     .check{width:100%;margin-top:10px;padding:9px;border:1px solid var(--line);border-radius:9px;background:var(--card)}.check:hover{background:var(--hover)}
     .legal{font-size:12px;margin-top:18px}
-    .permission{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+    .permission{display:flex;align-items:flex-start;gap:12px;padding:14px 0;border-bottom:1px solid var(--line)}
     .permission input{width:18px;height:18px;accent-color:var(--accent);flex:none}
-    .permission span{line-height:1.4}
+    .permission span{line-height:1.4}.permission strong{display:block;font-size:14px}.permission small{display:block;margin-top:4px;color:var(--muted);font-size:13px;line-height:1.45}
+    .link-card{padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
+    .link-card .state{display:inline-block;border-radius:999px;padding:4px 9px;background:var(--hover);color:var(--muted);font-size:12px;font-weight:700}
+    .link-card .state.on{color:var(--accent)}.link-card .state.warn{color:#ffb454}
+    .link-card .row{margin:14px 0 0;background:var(--bg)}
+    .primary:disabled{opacity:.5;cursor:not-allowed}
   </style>
 </head>
 <body>
-  <header><img id="logo" src="../../data/logo/themes/green.png" alt=""><strong>Настройки</strong><button class="close" id="close" aria-label="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button></header>
+  <header><img id="logo" src="../../data/logo/themes/green.png" alt=""><strong>Настройки</strong></header>
   <main>
-    <h2>Сверка</h2>
-    <p id="modeHint">Сверка выполняется на этом устройстве. Интерфейс загружается из встроенного web.py.</p>
-    <h2>Разрешения устройства</h2>
-    <label class="permission"><input type="checkbox" id="allowChecks"><span>Разрешить удалённые сверки на этом устройстве</span></label>
-    <label class="permission"><input type="checkbox" id="allowStorage"><span>Разрешить хранить здесь данные библиотеки, отправленные с сайта</span></label>
-    <p>Удалённая отправка заданий ещё не подключена. Настройки будут действовать для неё после запуска.</p>
-    <h2>Данные</h2>
-    <button class="row" id="openData"><span>Папка локальных данных</span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
-    <button class="primary" id="sync">Синхронизировать</button>
-    <p class="status" id="status"></p>
+    <p id="modeHint">Сверка выполняется на этом компьютере. Без подключения к сайту приложение тоже работает.</p>
+    <h2>Связь с сайтом</h2>
+    <section class="link-card" aria-label="Аккаунт сайта">
+      <span class="state" id="linkState">Проверяем связь…</span>
+      <p class="status" id="linkStatus" role="status"></p>
+      <button class="row" id="linkSite"><span>Подключить аккаунт сайта</span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+      <button class="row" id="unlinkSite" hidden><span>Отключить сайт</span></button>
+    </section>
+    <h2>Что разрешено этому компьютеру</h2>
+    <label class="permission"><input type="checkbox" id="allowStorage"><span><strong>Обмен данными с сайтом</strong><small>Передавать и получать каталог, читателей и выдачи. Полный отчёт сверки остаётся здесь.</small></span></label>
+    <label class="permission"><input type="checkbox" id="allowChecks"><span><strong>Задания сверки с сайта</strong><small>Сайт сможет попросить это приложение проверить локальную библиотеку. Сверка начнётся после получения задания.</small></span></label>
+    <button class="primary" id="sync" disabled>Передать и получить данные</button>
+    <p class="status" id="status" role="status"></p>
     <details><summary>Дополнительно <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
+      <h2>Тип устройства</h2>
+      <div class="seg" id="roleSeg">
+        <button type="button" data-role="owner" class="on">Основное</button>
+        <button type="button" data-role="member">Дополнительное</button>
+      </div>
+      <p>Тип помогает различать устройства в списке. Доступ задают переключатели выше.</p>
+      <button class="row" id="openData"><span>Папка локальных данных</span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+      <button class="row" id="logoutAccount"><span>Выйти из аккаунта на этом устройстве</span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+      <button class="row" data-page="/desktop"><span>Приложение и устройства</span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
       <button class="row" data-page="/profile"><span>Аккаунт</span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
       <button class="row" data-page="/stats"><span>Статистика</span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
       <button class="row" data-page="/notifications"><span>Уведомления</span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
@@ -61,24 +78,134 @@
   </main>
   <script>
     const api = window.desktopWindow;
-    const checks = document.getElementById('allowChecks');
     const storage = document.getElementById('allowStorage');
-    api.getPermissions().then(value => { checks.checked = value.checks; storage.checked = value.storage; });
-    async function savePermissions() {
-      await api.setPermissions({checks: checks.checked, storage: storage.checked});
-      document.getElementById('status').textContent = 'Разрешения сохранены на этом устройстве.';
+    const checks = document.getElementById('allowChecks');
+    const syncButton = document.getElementById('sync');
+    const linkButton = document.getElementById('linkSite');
+    const unlinkButton = document.getElementById('unlinkSite');
+    let isLinked = false;
+    let isSyncing = false;
+    const updateActions = () => {
+      syncButton.disabled = isSyncing || !isLinked || !storage.checked;
+      syncButton.title = !isLinked ? 'Сначала подключите аккаунт сайта' :
+        (!storage.checked ? 'Сначала разрешите обмен данными' : '');
+    };
+    const roleSeg = document.getElementById('roleSeg');
+    let currentRole = 'owner';
+    const applyPermissions = value => {
+      storage.checked = value.storage === true;
+      checks.checked = value.checks === true;
+      updateActions();
+    };
+    if (roleSeg) {
+      const applyRole = role => {
+        const cur = role === 'owner' ? 'owner' : 'member';
+        roleSeg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.role === cur));
+      };
+      api.getRole().then(r => { currentRole = r === 'owner' ? 'owner' : 'member'; applyRole(currentRole); }).catch(() => applyRole('owner'));
+      roleSeg.addEventListener('click', e => {
+        const btn = e.target.closest('button');
+        if (!btn) return;
+        currentRole = btn.dataset.role;
+        applyRole(currentRole);
+        api.setRole(currentRole);
+        document.getElementById('status').textContent = 'Тип устройства сохранён.';
+      });
     }
-    checks.onchange = savePermissions;
+    api.getPermissions().then(applyPermissions);
+    api.onPermissions(applyPermissions);
+    async function savePermissions() {
+      try {
+        await api.setPermissions({storage: storage.checked, checks: checks.checked});
+        document.getElementById('status').textContent = 'Разрешения сохранены. При связи с сайтом они обновятся в аккаунте.';
+      } catch (error) {
+        document.getElementById('status').textContent = 'Не удалось сохранить: ' + (error.message || error);
+        api.getPermissions().then(applyPermissions);
+      }
+      updateActions();
+    }
     storage.onchange = savePermissions;
-    document.getElementById('close').onclick = () => api.closeSettings();
-    document.getElementById('sync').onclick = () => api.sync();
+    checks.onchange = savePermissions;
+    syncButton.onclick = async () => {
+      if (syncButton.disabled) return;
+      isSyncing = true;
+      updateActions();
+      document.getElementById('status').textContent = 'Сверяем данные приложения и сайта…';
+      try { await api.sync(); }
+      catch (error) { document.getElementById('status').textContent = 'Синхронизация не удалась: ' + (error.message || error); }
+      finally { isSyncing = false; updateActions(); }
+    };
     document.getElementById('openData').onclick = () => api.openData();
+    linkButton.onclick = () => {
+      document.getElementById('linkStatus').textContent = 'Откроется вход на сайт. После входа окно закроется само.';
+      api.linkSite();
+    };
+    let unlinkArmed = 0;
+    unlinkButton.onclick = async () => {
+      if (Date.now() - unlinkArmed > 4000) {
+        unlinkArmed = Date.now();
+        unlinkButton.querySelector('span').textContent = 'Точно отключить сайт? Нажмите ещё раз';
+        setTimeout(() => {
+          if (Date.now() - unlinkArmed >= 4000)
+            unlinkButton.querySelector('span').textContent = 'Отключить сайт';
+        }, 4100);
+        return;
+      }
+      unlinkArmed = 0;
+      unlinkButton.disabled = true;
+      try { await api.unlinkSite(); await refreshLinkState(); }
+      catch (error) { document.getElementById('status').textContent = error.message || String(error); }
+      finally {
+        unlinkButton.disabled = false;
+        unlinkButton.querySelector('span').textContent = 'Отключить сайт';
+      }
+    };
+    async function refreshLinkState() {
+      let state;
+      try { state = await api.siteState(); }
+      catch { state = {linked:false, offline:true}; }
+      isLinked = state.linked === true;
+      const badge = document.getElementById('linkState');
+      const status = document.getElementById('linkStatus');
+      badge.className = 'state' + (isLinked ? ' on' : state.offline || state.reason === 'session_changed' ? ' warn' : '');
+      badge.textContent = isLinked ? 'Подключено' : state.offline ? 'Нет связи' : 'Не подключено';
+      status.textContent = isLinked
+        ? 'Аккаунт сайта: ' + state.account + '. Локальный вход: ' + state.localAccount + '.'
+        : state.offline ? 'Сайт сейчас недоступен. Локальная сверка продолжает работать.'
+        : state.reason === 'session_changed' ? 'Вход изменился. Подключите аккаунт сайта заново.'
+        : 'Подключите сайт, чтобы видеть устройство и отправлять ему задания.';
+      linkButton.querySelector('span').textContent = isLinked ? 'Сменить аккаунт сайта' : 'Подключить аккаунт сайта';
+      unlinkButton.hidden = !isLinked;
+      updateActions();
+    }
+    refreshLinkState();
+    // Без системного confirm: первый клик просит подтверждения прямо в кнопке.
+    let logoutArmed = 0;
+    document.getElementById('logoutAccount').onclick = event => {
+      const label = event.currentTarget.querySelector('span');
+      const now = Date.now();
+      if (now - logoutArmed > 4000) {
+        logoutArmed = now;
+        label.textContent = 'Точно выйти? Нажмите ещё раз';
+        setTimeout(() => {
+          if (Date.now() - logoutArmed >= 4000) label.textContent = 'Выйти из аккаунта на этом устройстве';
+        }, 4100);
+        return;
+      }
+      logoutArmed = 0;
+      api.logout();
+      api.closeSettings();
+    };
     document.getElementById('checkVersions').onclick = () => api.checkVersions();
     document.getElementById('downloadUpdate').onclick = () => api.downloadUpdate();
     document.querySelectorAll('[data-page]').forEach(button => button.onclick = () => { api.navigate(button.dataset.page); api.closeSettings(); });
     document.getElementById('legal').onclick = event => { event.preventDefault(); api.navigate('/legal/operator'); api.closeSettings(); };
     document.getElementById('privacy').onclick = event => { event.preventDefault(); api.navigate('/privacy'); api.closeSettings(); };
-    api.onStatus(message => document.getElementById('status').textContent = message);
+    api.onStatus(message => {
+      document.getElementById('status').textContent = message;
+      if (/аккаунт|связь|устройство отключено/i.test(message)) refreshLinkState();
+      updateActions();
+    });
     api.onVersions(versions => {
       document.getElementById('desktopVersion').textContent = versions.desktop;
       document.getElementById('localVersion').textContent = versions.local;

@@ -7,13 +7,39 @@
   },
   "win": {
     "target": ["nsis"],
-    "icon": "app.ico"
+    "icon": "app.ico",
+    "signtoolOptions": {
+      "signingHashAlgorithms": ["sha256"],
+      "sign": "scripts/windows-sign.cjs"
+    }
   },
   "nsis": {
-    "oneClick": false,
+    "oneClick": true,
     "perMachine": false,
-    "allowToChangeInstallationDirectory": true,
+    "installerIcon": "app.ico",
+    "uninstallerIcon": "app.ico",
     "createDesktopShortcut": true,
-    "createStartMenuShortcut": true
-  }
+    "createStartMenuShortcut": true,
+    "runAfterFinish": true
+  },
+  "mac": {
+    "target": ["dmg"],
+    "icon": "app.png",
+    "category": "public.app-category.productivity",
+    "hardenedRuntime": true,
+    "gatekeeperAssess": false,
+    "notarize": false
+  },
+  "linux": {
+    "target": ["AppImage"],
+    "category": "Office",
+    "icon": "app.png",
+    "artifactName": "Pomoshchnik-bibliotekarya-${version}.${ext}"
+  },
+  "publish": [
+    {
+      "provider": "generic",
+      "url": "https://sverka-fsem.ru/desktop/download"
+    }
+  ]
 }

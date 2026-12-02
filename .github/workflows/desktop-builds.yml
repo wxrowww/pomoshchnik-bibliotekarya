@@ -1,0 +1,114 @@
+name: Desktop builds
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'desktop-*'
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: python -m pip install -r desktop_app/requirements-build.txt
+      - run: cd desktop_app/electron && npm ci
+      - run: powershell -ExecutionPolicy Bypass -File desktop_app/build_backend.ps1
+      - run: powershell -ExecutionPolicy Bypass -File desktop_app/build_release.ps1
+      - run: powershell -ExecutionPolicy Bypass -File desktop_app/build_installer.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: data/releases/desktop/Pomoshchnik-bibliotekarya-Setup-*.exe
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: sudo apt-get update
+      - run: sudo apt-get install -y libgtk-3-0 libnss3 libasound2 libgbm1 fuse libfuse2
+      - run: python -m pip install -r desktop_app/requirements-build.txt
+      - run: cd desktop_app/electron && npm ci
+      - run: bash desktop_app/build_backend.sh
+      - run: bash desktop_app/build_linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-appimage
+          path: data/releases/desktop/Pomoshchnik-bibliotekarya-*.AppImage
+
+  macos-intel:
+    runs-on: macos-13
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: python3 -m pip install -r desktop_app/requirements-build.txt
+      - run: cd desktop_app/electron && npm ci
+      - run: bash desktop_app/build_backend.sh
+      - run: bash desktop_app/build_release_mac.sh
+      - run: bash desktop_app/build_macos.sh
+      - run: mv data/releases/desktop/Pomoshchnik-bibliotekarya-*.dmg data/releases/desktop/Pomoshchnik-bibliotekarya-Intel.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-intel-dmg
+          path: data/releases/desktop/Pomoshchnik-bibliotekarya-Intel.dmg
+
+  macos-arm:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: python3 -m pip install -r desktop_app/requirements-build.txt
+      - run: cd desktop_app/electron && npm ci
+      - run: bash desktop_app/build_backend.sh
+      - run: bash desktop_app/build_release_mac.sh
+      - run: bash desktop_app/build_macos.sh
+      - run: mv data/releases/desktop/Pomoshchnik-bibliotekarya-*.dmg data/releases/desktop/Pomoshchnik-bibliotekarya-AppleSilicon.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm-dmg
+          path: data/releases/desktop/Pomoshchnik-bibliotekarya-AppleSilicon.dmg
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/desktop-')
+    needs: [windows, linux, macos-intel, macos-arm]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*'
+          path: release-assets
+          merge-multiple: true
+      - name: Checksums
+        run: cd release-assets && sha256sum * > SHA256SUMS.txt
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create '${{ github.ref_name }}' release-assets/* \
+            --repo '${{ github.repository }}' --generate-notes

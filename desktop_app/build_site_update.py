@@ -6,16 +6,27 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-web_source = (ROOT / 'web.py').read_text(encoding='utf-8')
+web_source = (ROOT / 'web (1).py').read_text(encoding='utf-8')
 VERSION = re.search(r"^WEB_VERSION = '([^']+)'", web_source, re.M).group(1)
 DESKTOP_VERSION = json.loads((ROOT / 'desktop_app/electron/package.json').read_text(encoding='utf-8'))['version']
 web_desktop_version = re.search(r"^DESKTOP_RELEASE_VERSION = '([^']+)'", web_source, re.M).group(1)
 if DESKTOP_VERSION != web_desktop_version:
     raise ValueError(f'Version mismatch: app {DESKTOP_VERSION}, web {web_desktop_version}')
 OUTPUT = ROOT / 'desktop_app' / 'build' / f'site-update-{VERSION}.zip'
-FILES = [ROOT / 'web.py', *sorted((ROOT / 'data/logo/themes').glob('*.png')),
-         *sorted((ROOT / 'legal').glob('*.md')),
-         ROOT / f'data/releases/desktop/Pomoshchnik-bibliotekarya-Setup-{DESKTOP_VERSION}.exe']
+release_dir = ROOT / 'data/releases/desktop'
+releases = [release_dir / name for name in (
+    f'Pomoshchnik-bibliotekarya-Setup-{DESKTOP_VERSION}.exe',
+    f'Pomoshchnik-bibliotekarya-{DESKTOP_VERSION}.dmg',
+    f'Pomoshchnik-bibliotekarya-{DESKTOP_VERSION}.AppImage',
+)]
+available_releases = [path for path in releases if path.is_file()]
+if not available_releases:
+    raise FileNotFoundError('Нет собранных приложений в data/releases/desktop')
+FILES = [ROOT / 'web (1).py', ROOT / 'payments_core.py', ROOT / 'botserver.py', ROOT / 'google_bot.py',
+         *sorted((ROOT / 'data/logo/themes').glob('*.png')),
+         *sorted((ROOT / 'legal').glob('*.md')), *available_releases,
+         ROOT / 'deploy/nginx/sverka-fsem.ru.proxy.conf',
+         ROOT / 'deploy/site.env.example', ROOT / 'deploy/README.md']
 
 
 def sha256(path):

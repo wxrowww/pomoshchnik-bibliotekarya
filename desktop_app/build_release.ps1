@@ -7,7 +7,6 @@ $buildRoot = Join-Path $PSScriptRoot 'build/release'
 $releaseName = "Pomoshchnik-bibliotekarya-$version"
 $stage = Join-Path $buildRoot "$releaseName-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
 $downloads = Join-Path $projectRoot 'data/releases/desktop'
-$archive = Join-Path $downloads "$releaseName.zip"
 
 if (-not (Test-Path (Join-Path $electronDist 'electron.exe'))) { throw 'Electron missing' }
 if (-not (Test-Path (Join-Path $backendDist 'FSEMBackend.exe'))) { throw 'Python backend missing' }
@@ -24,7 +23,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Unable to brand Windows executable' }
 
 $appFolder = Join-Path $stage 'resources/app'
 New-Item -ItemType Directory -Force -Path $appFolder | Out-Null
-foreach ($name in @('main.cjs', 'preload.cjs', 'shell.html', 'settings.html', 'package.json')) {
+foreach ($name in @('main.cjs', 'preload.cjs', 'site-preload.cjs', 'shell.html', 'settings.html', 'package.json')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "electron/$name") -Destination (Join-Path $appFolder $name)
 }
 
@@ -44,8 +43,5 @@ $forbidden = @(Get-ChildItem -LiteralPath $stage -Recurse -File | Where-Object {
 })
 if ($forbidden.Count) { throw "User data found in release: $($forbidden.Name -join ', ')" }
 
-Compress-Archive -LiteralPath $stage -DestinationPath $archive -CompressionLevel Optimal -Force
-$hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
 Write-Output "EXE: $appExe"
-Write-Output "ZIP: $archive"
-Write-Output "SHA256: $hash"
+Write-Output "STAGE: $stage"
