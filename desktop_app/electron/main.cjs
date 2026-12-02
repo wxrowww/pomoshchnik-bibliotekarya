@@ -6,7 +6,8 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const {randomUUID} = require('crypto');
-const {autoUpdater} = require('electron-updater');
+let autoUpdater = null;
+try { ({autoUpdater} = require('electron-updater')); } catch (error) { console.warn('[updater] electron-updater unavailable:', error.message); }
 const ROOT = process.platform === 'darwin' && app.isPackaged
   ? path.resolve(__dirname, '..') : path.resolve(__dirname, '../..');
 function requestedSite(argv) {
@@ -862,7 +863,7 @@ app.on('before-quit', () => { if (server && !server.killed) server.kill(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
 function setupAutoUpdater() {
-  if (!app.isPackaged) return;
+  if (!app.isPackaged || !autoUpdater) return;
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.allowPrerelease = false;
