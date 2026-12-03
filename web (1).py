@@ -220,6 +220,13 @@ PLANS = {
 
 
 def current_plans():
+    # Исключаем test-план в production
+    result = {}
+    for pid, default in PLANS.items():
+        if pid == 'test' and IS_PROD:
+            continue
+        result[pid] = default.copy()
+    return result
     """Цены и скидки из админки. Старые заказы сохраняют свою цену."""
     config = (load_settings().get('pricing') or {}).get('plans') or {}
     out = {}
@@ -299,7 +306,7 @@ PAYMENT_RETURN_URL = os.environ.get('PAYMENT_RETURN_URL', '').strip() or (SITE_U
 PAYMENT_VAT_CODE = os.environ.get('PAYMENT_VAT_CODE', '1').strip() or '1'
 PAYMENT_RECEIPT_MODE = os.environ.get('PAYMENT_RECEIPT_MODE', 'self_employed_manual').strip().lower()
 # Тестовый тариф на 1 ₽: по умолчанию включён вне боевого режима; в prod — только если задано PAYMENT_TEST_TARIFF_ENABLED=1
-PAYMENT_TEST_TARIFF_ENABLED = (os.environ.get('PAYMENT_TEST_TARIFF_ENABLED', '' if IS_PROD else '1').strip() == '1')
+PAYMENT_TEST_TARIFF_ENABLED = (not IS_PROD) and (os.environ.get('PAYMENT_TEST_TARIFF_ENABLED', '0').strip() == '1')
 
 # ---------- WORKERS ----------
 WORKER_HOST = os.environ.get('WORKER_HOST', '127.0.0.1')
