@@ -28334,6 +28334,14 @@ DESKTOP_DL_HTML = '''<!DOCTYPE html><html lang="ru"><head>
   background:var(--accent);color:#04170d;font-weight:750;font-size:14px;text-decoration:none;white-space:nowrap}
 .dl-btn:hover{filter:brightness(1.06);text-decoration:none;color:#04170d}
 .dl-btn.ghost{background:transparent;color:var(--fg-0);border:1px solid var(--line-strong);font-weight:650}
+.dl-picker{display:grid;grid-template-columns:minmax(220px,1fr) auto;gap:14px;align-items:end;
+  border:1px solid var(--line);border-radius:16px;background:var(--bg-1);padding:20px;margin:0 0 22px}
+.dl-picker label{display:block;font-size:13px;font-weight:700;color:var(--fg-0);margin-bottom:8px}
+.dl-picker select{width:100%;min-height:46px;padding:10px 12px;border:1px solid var(--line-strong);
+  border-radius:11px;background:var(--bg-0);color:var(--fg-0);font:inherit}
+.dl-picker small{display:block;color:var(--fg-2);font-size:12px;margin-top:8px}
+.dl-picker .dl-btn{min-height:46px;justify-content:center}
+.dl-picker .dl-btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .dl-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px;margin:0 0 22px}
 .dl-card{border:1px solid var(--line);border-radius:16px;background:var(--bg-1);padding:18px;display:flex;flex-direction:column;gap:8px}
 .dl-card h2{margin:0;font-size:17px;color:var(--fg-0)}
@@ -28346,7 +28354,7 @@ DESKTOP_DL_HTML = '''<!DOCTYPE html><html lang="ru"><head>
   font-size:13px;line-height:1.7;color:var(--fg-2)}
 .dl-note b{color:var(--fg-0)}
 .dl-note ul{margin:8px 0 0;padding-left:18px}
-@media(max-width:700px){.dl-wrap{padding:18px 14px 50px}.dl-open{flex-direction:column;align-items:flex-start}}
+@media(max-width:700px){.dl-wrap{padding:18px 14px 50px}.dl-open{flex-direction:column;align-items:flex-start}.dl-picker{grid-template-columns:1fr}}
 </style></head>
 <body>
 <header class="dl-top">
@@ -28366,7 +28374,21 @@ DESKTOP_DL_HTML = '''<!DOCTYPE html><html lang="ru"><head>
     <a class="dl-btn" href="fsem://open/local/app">Открыть приложение</a>
   </div>
 
-  <div class="dl-cards">__CARDS__</div>
+  <div class="dl-picker">
+    <div><label for="dlPlatform">Выберите систему</label>
+      <select id="dlPlatform">
+        <option value="windows">Windows</option>
+        <option value="macos">macOS — выберите процессор</option>
+        <option value="macos-arm">macOS — Apple Silicon</option>
+        <option value="macos-intel">macOS — Intel</option>
+        <option value="linux">Linux</option>
+      </select>
+      <small id="dlPlatformHint">Определяем систему вашего устройства…</small>
+    </div>
+    <a class="dl-btn" id="dlPlatformButton" href="/desktop/download/file?platform=windows">Скачать для Windows</a>
+  </div>
+
+  <details><summary>Все сборки и контрольные суммы</summary><div class="dl-cards" style="margin-top:14px">__CARDS__</div></details>
 
   <div class="dl-note">
     <b>Вы решаете, передавать ли каталог на сайт.</b>
@@ -28376,7 +28398,38 @@ DESKTOP_DL_HTML = '''<!DOCTYPE html><html lang="ru"><head>
       <li>Любое устройство можно отключить из аккаунта, тогда приложение больше не получит доступ к данным.</li>
     </ul>
   </div>
-</main></body></html>'''
+</main>
+<script>
+(function(){
+  var select=document.getElementById('dlPlatform'),button=document.getElementById('dlPlatformButton'),hint=document.getElementById('dlPlatformHint');
+  if(!select||!button)return;
+  var labels={windows:'Windows','macos-arm':'macOS Apple Silicon','macos-intel':'macOS Intel',linux:'Linux'};
+  function update(){
+    var value=select.value;
+    if(value==='macos'){
+      button.textContent='Выберите процессор Mac';button.removeAttribute('href');button.setAttribute('aria-disabled','true');
+      hint.textContent='На Mac откройте меню Apple → «Об этом Mac», чтобы узнать тип процессора.';
+      return;
+    }
+    button.textContent='Скачать для '+labels[value];button.href='/desktop/download/file?platform='+value;
+    button.removeAttribute('aria-disabled');hint.textContent='Можно выбрать другую систему в списке.';
+  }
+  var ua=(navigator.userAgentData&&navigator.userAgentData.platform)||navigator.platform||navigator.userAgent||'';
+  if(/win/i.test(ua))select.value='windows';
+  else if(/mac/i.test(ua))select.value='macos';
+  else if(/linux|x11/i.test(ua))select.value='linux';
+  else{select.value='windows';hint.textContent='Не удалось определить систему. Выберите её в списке.';}
+  select.addEventListener('change',update);update();
+  if(select.value==='macos'&&navigator.userAgentData&&navigator.userAgentData.getHighEntropyValues){
+    navigator.userAgentData.getHighEntropyValues(['architecture']).then(function(data){
+      var arch=String(data.architecture||'').toLowerCase();
+      if(arch==='arm'||arch==='arm64')select.value='macos-arm';
+      else if(arch==='x86'||arch==='x86_64')select.value='macos-intel';
+      update();
+    }).catch(function(){});
+  }
+})();
+</script></body></html>'''
 
 
 @app.route('/desktop/download')
