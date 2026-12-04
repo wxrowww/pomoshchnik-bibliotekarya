@@ -14,9 +14,10 @@ mkdir -p "$stage"
 cp -a "$electron_dist/." "$stage/"
 mkdir -p "$stage/resources/app" "$stage/desktop_app/backend_bin" \
          "$stage/data/logo/themes" "$stage/fsem_files"
-for name in main.cjs preload.cjs site-preload.cjs shell.html settings.html package.json; do
+for name in main.cjs preload.cjs site-preload.cjs shell.html settings.html package.json package-lock.json; do
   cp "$here/electron/$name" "$stage/resources/app/$name"
 done
+(cd "$stage/resources/app" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund && node -e "require.resolve('electron-updater')")
 cp -a "$here/build/backend/FSEMBackend/." "$stage/desktop_app/backend_bin/"
 cp "$root"/data/logo/themes/*.png "$stage/data/logo/themes/"
 cp "$root/fsem_files/exportfsm.docx" "$stage/fsem_files/"

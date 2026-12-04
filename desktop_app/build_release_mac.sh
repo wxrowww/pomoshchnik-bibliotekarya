@@ -15,9 +15,10 @@ cp -a "$electron_app" "$stage"
 resources="$stage/Contents/Resources"
 mkdir -p "$resources/app" "$resources/desktop_app/backend_bin" \
   "$resources/data/logo/themes" "$resources/fsem_files"
-for name in main.cjs preload.cjs site-preload.cjs shell.html settings.html package.json; do
+for name in main.cjs preload.cjs site-preload.cjs shell.html settings.html package.json package-lock.json; do
   cp "$here/electron/$name" "$resources/app/$name"
 done
+(cd "$resources/app" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund && node -e "require.resolve('electron-updater')")
 cp -a "$here/build/backend/FSEMBackend/." "$resources/desktop_app/backend_bin/"
 cp "$root"/data/logo/themes/*.png "$resources/data/logo/themes/"
 cp "$root/fsem_files/exportfsm.docx" "$resources/fsem_files/"

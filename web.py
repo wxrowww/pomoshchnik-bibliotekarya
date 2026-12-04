@@ -28,22 +28,46 @@
 import os, sys
 
 def _load_dotenv():
+    """Ищем .env рядом со скриптом и в текущей папке. Пустые значения в окружении перезаписываем."""
     try:
-        env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env')
-        if not os.path.exists(env_path):
+        here = os.path.dirname(os.path.abspath(__file__))
+        cwd = os.getcwd()
+        candidates = [
+            os.path.join(here, '.env'),
+            os.path.join(cwd, '.env'),
+            os.path.join(here, 'env'),
+            os.path.join(cwd, 'env'),
+        ]
+        # На Windows Notepad иногда сохраняет как .env.txt
+        candidates += [
+            os.path.join(here, '.env.txt'),
+            os.path.join(cwd, '.env.txt'),
+        ]
+        env_path = next((p for p in candidates if os.path.isfile(p)), None)
+        if not env_path:
+            print('[DOTENV] файл .env не найден (искали рядом с', here, 'и в', cwd + ')')
             return
-        with open(env_path, 'r', encoding='utf-8') as f:
-            for line in f:
-                line = line.strip()
+        loaded = []
+        with open(env_path, 'r', encoding='utf-8-sig') as f:  # utf-8-sig снимает BOM
+            for raw in f:
+                line = raw.strip()
                 if not line or line.startswith('#'):
                     continue
                 if '=' not in line:
                     continue
                 k, v = line.split('=', 1)
-                k = k.strip()
+                k = k.strip().lstrip('\ufeff')
                 v = v.strip().strip('"').strip("'")
-                if k and k not in os.environ:
+                if not k:
+                    continue
+                # Не затираем уже заданные извне непустые; пустые/отсутствующие — из файла
+                cur = os.environ.get(k)
+                if cur is None or str(cur).strip() == '':
                     os.environ[k] = v
+                    loaded.append(k)
+        print('[DOTENV] загружен', env_path, '· ключей:', len(loaded),
+              '· EMAIL_PASSWORD=' + ('да' if os.environ.get('EMAIL_PASSWORD') else 'нет'),
+              '· YOOKASSA_SHOP_ID=' + ('да' if os.environ.get('YOOKASSA_SHOP_ID') else 'нет'))
     except Exception as e:
         print(f"[DOTENV] {e}")
 
@@ -86,7 +110,7 @@ from io import BytesIO
 from html import escape as html_escape
 
 WEB_VERSION = '24.8'
-DESKTOP_RELEASE_VERSION = '0.5.13'
+DESKTOP_RELEASE_VERSION = '0.5.15'
 
 from flask import Flask, render_template_string, jsonify, request, session, redirect, url_for, send_file, Response, stream_with_context
 from flask_socketio import SocketIO, emit, join_room, leave_room
@@ -271,6 +295,20 @@ SITE_URL = os.environ.get('SITE_URL', 'https://sverka-fsem.ru').rstrip('/')
 
 BRAND_NAME = 'Помощник библиотекаря'
 
+# ---------- АНАЛИТИКА И ИНДЕКСАЦИЯ ----------
+YANDEX_METRIKA_ID = os.environ.get('YANDEX_METRIKA_ID', '113375427').strip()
+YANDEX_VERIFICATION = os.environ.get('YANDEX_VERIFICATION', '7a97196ca9b0a97d').strip()
+GOOGLE_SITE_VERIFICATION = os.environ.get('GOOGLE_SITE_VERIFICATION', '').strip()
+# HTML-файл подтверждения Google (имя без пути + содержимое файла из GSC)
+GOOGLE_HTML_VERIFY_NAME = os.environ.get('GOOGLE_HTML_VERIFY_NAME', 'google69bf5a25b8639bfa.html').strip()
+GOOGLE_HTML_VERIFY_BODY = os.environ.get(
+    'GOOGLE_HTML_VERIFY_BODY',
+    'google-site-verification: google69bf5a25b8639bfa.html'
+).strip()
+# Яндекс HTML-файл (альтернатива meta): имя + тело
+YANDEX_HTML_VERIFY_NAME = os.environ.get('YANDEX_HTML_VERIFY_NAME', '').strip()
+YANDEX_HTML_VERIFY_BODY = os.environ.get('YANDEX_HTML_VERIFY_BODY', '').strip()
+
 YOOMONEY_RECEIVER = os.environ.get('YOOMONEY_RECEIVER', '').strip()
 YOOMONEY_SECRET = os.environ.get('YOOMONEY_SECRET', '').strip()
 
@@ -281,8 +319,6 @@ YOOKASSA_SECRET_KEY = os.environ.get('YOOKASSA_SECRET_KEY', '').strip()
 PAYMENT_RETURN_URL = os.environ.get('PAYMENT_RETURN_URL', '').strip() or (SITE_URL + '/pay/return')
 PAYMENT_VAT_CODE = os.environ.get('PAYMENT_VAT_CODE', '1').strip() or '1'
 PAYMENT_RECEIPT_MODE = os.environ.get('PAYMENT_RECEIPT_MODE', 'self_employed_manual').strip().lower()
-PAYMENT_TEST_TARIFF_ENABLED = (not IS_PROD and os.environ.get('PAYMENT_TEST_TARIFF_ENABLED', '0').strip() == '1')
-
 # ---------- WORKERS ----------
 WORKER_HOST = os.environ.get('WORKER_HOST', '127.0.0.1')
 
@@ -358,6 +394,101 @@ LOGO_FOLDER = os.environ.get('FSEM_LOGO_FOLDER') or os.path.join(DATA_FOLDER, 'l
 PHOTO_UPLOAD_DIR = os.path.join(DATA_FOLDER, 'photo_uploads')
 
 # --- Платежи: заказы и провайдеры (ЮKassa и аналоги) ---
+# ------------------------------------------------------------------
+# ЮKassa (API v3). Ключи — из окружения / .env:
+#   YOOKASSA_SHOP_ID, YOOKASSA_SECRET_KEY, PAYMENT_RETURN_URL
+# ------------------------------------------------------------------
+class YooKassaError(Exception):
+    pass
+
+
+class YooKassa:
+    API = 'https://api.yookassa.ru/v3'
+    # методы оплаты ЮKassa (payment_method.type в вебплатеже)
+    METHODS = (
+        ('sbp', 'СБП по QR-коду'),
+        ('bank_card', 'Банковская карта'),
+        ('sberbank', 'SberPay'),
+        ('yoo_money', 'ЮMoney'),
+    )
+
+    def __init__(self, shop_id, secret_key, return_url, vat_code='1', receipt_mode='self_employed_manual'):
+        self.shop_id = shop_id
+        self.secret_key = secret_key
+        self.return_url = return_url
+        self.vat_code = vat_code
+        self.receipt_mode = receipt_mode
+
+    def enabled(self):
+        return bool(self.shop_id and self.secret_key)
+
+    def _req(self, method, path, payload=None, idem=None, timeout=20):
+        import base64, ssl
+        try:
+            import certifi
+            _ctx = ssl.create_default_context(cafile=certifi.where())
+        except Exception:
+            _ctx = ssl.create_default_context()
+        body = json.dumps(payload).encode('utf-8') if payload is not None else None
+        req = urllib.request.Request(self.API + path, data=body, method=method)
+        req.add_header('Authorization', 'Basic ' + base64.b64encode(
+            f'{self.shop_id}:{self.secret_key}'.encode()).decode())
+        req.add_header('Content-Type', 'application/json')
+        req.add_header('Idempotence-Key', idem or str(uuid.uuid4()))
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=_ctx) as r:
+                return json.loads(r.read().decode('utf-8') or '{}')
+        except urllib.error.HTTPError as e:
+            raw = e.read().decode('utf-8', 'replace')
+            try:
+                err = json.loads(raw).get('description') or ''
+            except Exception:
+                err = raw[:200]
+            raise YooKassaError(f'HTTP {e.code}: {err}') from None
+        except (urllib.error.URLError, OSError) as e:
+            raise YooKassaError(f'сеть: {e}') from None
+
+    def create_payment(self, amount, description, return_url, method='any', metadata=None,
+                       receipt_email='', receipt_item=None):
+        payload = {
+            'amount': {'value': f'{amount:.2f}', 'currency': 'RUB'},
+            'capture': True,
+            'confirmation': {'type': 'redirect', 'return_url': return_url},
+            'description': description[:128],
+            'metadata': metadata or {},
+        }
+        if method and method != 'any':
+            payload['payment_method_data'] = {'type': method}
+        if receipt_email and receipt_item:
+            payload['receipt'] = {
+                'customer': {'email': receipt_email},
+                'items': [dict(receipt_item, vat_code=int(self.vat_code or 1),
+                               payment_mode='full_prepayment', payment_subject='service')],
+            }
+        return self._req('POST', '/payments', payload, idem=str(uuid.uuid4()))
+
+    def qr_payment(self, amount, description, return_url, method='sbp', metadata=None,
+                   receipt_email='', receipt_item=None, box_size=7):
+        """Платёж ЮKassa с QR-кодом: картинка приходит с сервера ЮKassa, а не рисуется нами."""
+        payload = {
+            'amount': {'value': f'{amount:.2f}', 'currency': 'RUB'},
+            'capture': True,
+            'confirmation': {'type': 'qr', 'return_url': return_url},
+            'payment_method_data': {'type': method},
+            'description': description[:128],
+            'metadata': metadata or {},
+        }
+        if receipt_email and receipt_item:
+            payload['receipt'] = {
+                'customer': {'email': receipt_email},
+                'items': [dict(receipt_item, vat_code=int(self.vat_code or 1),
+                               payment_mode='full_prepayment', payment_subject='service')],
+            }
+        return self._req('POST', '/payments', payload, idem=str(uuid.uuid4()))
+
+    def get_payment(self, payment_id):
+        return self._req('GET', '/payments/' + payment_id)
+
 try:
     import payments_core
     payments_core.init(
@@ -371,7 +502,8 @@ try:
     )
 except Exception as _pay_err:  # платёжный слой не должен ронять сайт
     payments_core = None
-    print(f"[PAYMENTS] не инициализирован: {_pay_err}")
+    print(f"[PAYMENTS] модуль payments_core не загружен: {_pay_err}")
+yookassa = None  # Все платежи проходят через payments_core.
 
 # --- Shares (публичные ссылки на результаты) ---
 SHARES_DIR = os.path.join(DATA_FOLDER, 'shares')
@@ -1292,8 +1424,6 @@ _progress_consume_lock = threading.Lock()  # «Готово» отдаём ро�
 online_users = {}
 verification_codes = {}
 password_reset_codes = {}
-copy_code_tokens = {}
-copy_code_lock = threading.Lock()
 backup_queue = deque(maxlen=10)
 active_chat_users = {}
 CSRF_TOKENS = {}
@@ -2873,7 +3003,7 @@ DEFAULT_FAQ = [
     # ============ СВЕРКА — ОБЩЕЕ ============
     {"id": "faq_211", "q": "Что такое автозапуск сверки?", "a": "На страницах /app и /app_photo есть тумблер «Автозапуск сверки». Если он включён — сверка начнётся автоматически сразу после загрузки файла или распознавания всех фото. Не нужно нажимать «Начать сверку». Настройка запоминается в браузере.", "category": "Сверка", "order": 211},
     {"id": "faq_212", "q": "Что делает кнопка «Наверх»?", "a": "Появляется в правом нижнем углу, когда вы прокрутили страницу вниз больше чем на экран. Нажмите — плавно вернётесь к началу. Работает на страницах результатов и публичных ссылок.", "category": "Сверка", "order": 212},
-    {"id": "faq_213", "q": "Где посмотреть статус моей заявки на продление?", "a": "На странице «Тариф и оплата» в блоке «История заявок». Статусы: «ожидает оплаты» (жёлтый), «оплачено» (синий), «одобрено» (зелёный), «отклонено» (красный).", "category": "Сверка", "order": 213},
+    {"id": "faq_213", "q": "Где посмотреть статус моей заявки на продление?", "a": "На странице «Тариф и оплата» в блоке «История платежей». Статусы: «ожидает оплаты» (жёлтый), «оплачено» (синий), «одобрено» (зелёный), «отклонено» (красный).", "category": "Сверка", "order": 213},
     {"id": "faq_214", "q": "Куда вернуться со страницы результатов?", "a": "На странице результатов внизу панели управления есть кнопка «← Назад». Она ведёт на ту страницу, откуда запускали сверку: /app (сверка по файлу) или /app_photo (сверка по фото).", "category": "Сверка", "order": 214},
     
     # ============ БИБЛИОТЕКА ============
@@ -2897,8 +3027,8 @@ DEFAULT_FAQ = [
     {"id": "faq_223", "q": "Какие фото подходят?", "a": "JPG, PNG, WEBP. Максимум 10 фото за раз, каждое до 20 МБ. Лучше фотографировать корешки при хорошем освещении, чтобы названия были читаемы. Можно загружать фото частями — очередь сохраняется.", "category": "Сверка по фото", "order": 223},
     {"id": "faq_224", "q": "Можно ли добавить фото к уже распознанным?", "a": "Да. Очередь фото сохраняется — можно загрузить ещё несколько снимков, и они добавятся к уже распознанным книгам. Дубликаты по названию и автору отсеиваются автоматически.", "category": "Сверка по фото", "order": 224},
     {"id": "faq_225", "q": "Почему сверка по фото помечена как «тестовый режим»?", "a": "Распознавание ИИ может ошибаться: путать похожие названия, не разбирать плохо читаемые корешки, пропускать часть книг. Поэтому перед сверкой обязательно проверьте список и поправьте вручную. Замечания присылайте в поддержку — это помогает улучшать качество.", "category": "Сверка по фото", "order": 225},
-    {"id": "faq_300", "q": "Как оплатить доступ или запросить счёт?", "a": "На странице «Тариф и оплата» выберите пакет и нажмите «Оплатить». Откроется защищённая страница ЮKassa с доступными магазину способами оплаты, в том числе картой и СБП, если они подключены. После возврата сервис проверит платёж у ЮKassa и включит доступ при подтверждении. Организации могут отправить отдельную заявку на бухгалтерский счёт с полным названием, ИНН и контактами; заявку проверяет администратор, сама по себе она не является счётом.", "category": "Оплата", "order": 300},
-    {"id": "faq_301", "q": "Какие способы оплаты доступны?", "a": "После выбора тарифа кнопка «Оплатить» открывает страницу ЮKassa. Там показаны способы, подключённые для этого магазина и платежа: например, карта или СБП. Сайт не принимает данные карты. Для организации есть отдельная заявка на согласование бухгалтерского счёта и документов. Пока ЮKassa не настроена, онлайн-оплата недоступна.", "category": "Оплата", "order": 301},
+    {"id": "faq_300", "q": "Как оплатить доступ или запросить счёт?", "a": "На странице «Тариф и оплата» выберите пакет и нажмите «Оплатить». Откроется защищённая страница ЮKassa с доступными магазину способами оплаты, в том числе картой и СБП, если они подключены. После возврата сервис проверит платёж у ЮKassa и включит доступ при подтверждении. Для организации на странице тарифа выберите «Счёт-ссылка» — при подключённой ЮKassa ссылка создаётся сразу и уходит на e-mail. Отдельное согласование с администратором не требуется.", "category": "Оплата", "order": 300},
+    {"id": "faq_301", "q": "Какие способы оплаты доступны?", "a": "При подключённой ЮKassa на /tariff можно выбрать СБП, банковскую карту, все доступные способы или счёт-ссылку для частного покупателя. Фактически доступные способы зависят от настроек магазина ЮKassa. Для организации есть отдельная заявка на согласование оплаты и документов. Пока ЮKassa не подключена, сайт не принимает онлайн-платежи.", "category": "Оплата", "order": 301},
     {"id": "faq_302", "q": "Нужен ли ИНН для заявки на счёт?", "a": "Да, без ИНН счёт не выставить: 10 цифр у организации, 12 у ИП или самозанятого. Остальные поля — организация, телефон, e-mail — тоже нужны, иначе не сможем связаться и прислать документы.", "category": "Оплата", "order": 302},
     {"id": "faq_303", "q": "Как правильно заполнить e-mail и телефон?", "a": "E-mail вводится двумя частями: имя (например buh) и домен, который выбирается из списка подсказок (mail.ru, yandex.ru, gmail.com и другие). Если вставить полный адрес в поле имени — сервис сам разделит его. Телефон подставляется в формате +7 900 000-00-00: буквы и лишние символы удаляются, номер из 11 цифр проверяется при отправке.", "category": "Оплата", "order": 303},
     {"id": "faq_308", "q": "Можно ли оплатить картой или через СБП?", "a": "Актуальные способы оплаты показаны на странице «Тариф и оплата». Когда ЮKassa подключена владельцем сервиса, кнопка открывает страницу платёжного провайдера, а доступ включается после подтверждения платежа. Пока подключение не завершено, доступна заявка на оплату.", "category": "Оплата", "order": 308},
@@ -2977,8 +3107,7 @@ DEFAULT_FAQ = [
     {"id": "faq_321", "q": "Можно ли оплатить на год или на несколько месяцев?", "a": "Да. Готовые тарифы дают 14, 90, 180 или 365 дней доступа. В «Своём тарифе» можно выбрать срок и число сверок отдельно; актуальная стоимость показана перед оплатой.", "category": "Оплата", "order": 321},
     {"id": "faq_322", "q": "Можно ли оплатить от школы или библиотеки по безналу?", "a": "Отправьте заявку с названием организации, ИНН и контактами. Администратор проверит, доступен ли такой способ оплаты для исполнителя, и согласует документы отдельно. Автоматический бухгалтерский счёт пока не выставляется.", "category": "Оплата", "order": 322},
     {"id": "faq_323", "q": "Что делать, если бухгалтерии нужен другой комплект документов?", "a": "Напишите в [поддержку](https://sverka-fsem.ru/support) и укажите, какие документы требуются и на кого их оформить. Реквизиты и назначение платежа возьмём из заявки на счёт.", "category": "Оплата", "order": 323},
-    {"id": "faq_324", "q": "Почему кнопка оплаты недоступна?", "a": "Магазин ЮKassa ещё не настроен на сервере. Пока кнопка отключена, списаний нет. После настройки доступные способы оплаты появятся на странице ЮKassa. Организация может отправить заявку на согласование счёта.", "category": "Оплата", "order": 324},
-    {"id": "faq_325", "q": "Что даёт тестовый платёж 1 ₽?", "a": "Он нужен для проверки подключения ЮKassa и не продлевает доступ, не добавляет дни или сверки. Если магазин работает в тестовом режиме, реальные деньги не списываются.", "category": "Оплата", "order": 325},
+    {"id": "faq_324", "q": "Почему кнопка оплаты недоступна?", "a": "Магазин ЮKassa ещё не подключён к сервису. Пока кнопка отключена, списаний нет. СБП, карта и счёт-ссылка заработают после настройки магазина; для организации выберите способ «Счёт-ссылка» на странице тарифа.", "category": "Оплата", "order": 324},
     {"id": "faq_326", "q": "Где выбрать место для сверки?", "a": "На странице сверки выберите «Сайт» или «Приложение». Приложение открывается на этом компьютере, а файл выбирается уже в нём. Выбор по умолчанию меняется на странице «Приложение и устройства».", "category": "Приложение", "order": 326},
     {"id": "faq_327", "q": "Как отправить сверку библиотеки на компьютер?", "a": "Подключите приложение к аккаунту, разрешите сверки с сайта и выберите компьютер на странице «Приложение и устройства». В Библиотеке выберите «Приложение» и нажмите «Сверить». Проверится библиотека этого компьютера, а не сайта; компьютер должен быть в сети.", "category": "Приложение", "order": 327},
     {"id": "faq_328", "q": "Почему книги сайта не видны в приложении?", "a": "Библиотеки сайта и приложения хранятся отдельно. Для обмена данными включите его в разрешениях устройства. Выбор места по умолчанию сам по себе книги не переносит.", "category": "Приложение", "order": 328},
@@ -3028,14 +3157,14 @@ def load_faq():
     if not isinstance(data, list) or not data:
         return list(DEFAULT_FAQ)
     known = {str(it.get('id')) for it in data if isinstance(it, dict)}
-    merged = list(data)
-    changed = False
+    merged = [it for it in data if not (isinstance(it, dict) and it.get('id') == 'faq_325')]
+    changed = len(merged) != len(data)
     for item in DEFAULT_FAQ:
         if str(item.get('id')) not in known:
             merged.append(dict(item))
             changed = True
     # Исправляем ранее опубликованные неверные обещания о подключённой оплате и чеке.
-    revised = {'faq_132', 'faq_135', 'faq_185', 'faq_194', 'faq_232', 'faq_300', 'faq_301', 'faq_308', 'faq_310', 'faq_313', 'faq_314', 'faq_320', 'faq_322', 'faq_324', 'faq_325', 'faq_326', 'faq_327', 'faq_328', 'faq_329', 'faq_503'}
+    revised = {'faq_132', 'faq_135', 'faq_185', 'faq_194', 'faq_232', 'faq_300', 'faq_301', 'faq_308', 'faq_310', 'faq_313', 'faq_314', 'faq_320', 'faq_322', 'faq_324', 'faq_326', 'faq_327', 'faq_328', 'faq_329', 'faq_503'}
     defaults = {item['id']: item for item in DEFAULT_FAQ if item['id'] in revised}
     for item in merged:
         if isinstance(item, dict) and item.get('id') in defaults and item.get('a') != defaults[item['id']]['a']:
@@ -3811,11 +3940,9 @@ def _ai_system_prompt():
         "На страницах файла, фото и облака переход в приложение открывает его на этом компьютере: "
         "файл выбирается там заново, браузер его автоматически не передаёт. "
         "Раздел «Чаты» объединяет поддержку, ИИ и системные уведомления. "
-        "Онлайн-оплата через ЮKassa доступна только после подключения магазина. "
-        "Пока кнопка оплаты недоступна, она не списывает деньги; способы показаны для ознакомления. "
-        "После кнопки оплаты покупатель выбирает доступный способ на странице ЮKassa; они зависят от настроек магазина. "
-        "Счёт для организации оформляется через отдельную заявку и согласование документов. "
-        "Тестовый платёж 1 ₽ проверяет интеграцию и не добавляет дни или сверки.\n"
+        "Оплата на /tariff: тариф → способ (СБП, карта, ЮKassa или счёт-ссылка) → «Оплатить N ₽». "
+        "Открывается страница ЮKassa; доступ включается автоматически. Заявка администратору не нужна. "
+        "Если кнопка неактивна — не заданы ключи ЮKassa, списаний нет. "
     )
     custom = ai_prompt_override()
     if custom:
@@ -3839,9 +3966,7 @@ def _ai_system_prompt():
         "7) Если пользователь на конкретной странице — учитывай это "
         "(например, на /results не надо объяснять, как загрузить файл).\n"
         "8) НАВИГАЦИЯ (строго): «Личный кабинет» = страница /profile. В боковом меню "
-        "это пункт «Аккаунт» (или «Профиль»), а НЕ отдельный пункт «личный кабинет». "
-        "Никогда не говори «личный кабинет в сайдбаре» — говори: "
-        "«откройте «Аккаунт» в боковом меню → личный кабинет». "
+        "есть отдельные пункты «Личный кабинет» и «Тариф и доступ»; они также доступны через меню «Аккаунт». "
         "Сверка — /app, библиотека — /library, результаты — /results, FAQ — /faq.\n"
         "Дополнительные пункты меню: «Поиск по ФСЭМ» (/fsem-poisk) — ручной поиск "
         "по перечню с фильтрами по типу и году; «Приложение и устройства» "
@@ -3876,7 +4001,7 @@ def _ai_system_prompt():
         "• Поделиться в MAX: кнопка «Поделиться» копирует ссылку в буфер; "
         "иконка MAX открывает веб-клиент — вставьте ссылку (Ctrl+V).\n"
         "• Цены, скидки и способы оплаты могут меняться. Актуальные условия смотрите на /tariff. "
-        "Не обещай оплату через ЮKassa, пока на странице нет работающей кнопки. После подключения реальные способы оплаты показывает ЮKassa; они зависят от магазина. "
+        "Не обещай оплату через ЮKassa, пока на странице нет работающей кнопки. При подключении доступны карта, СБП и счёт-ссылка; реальные способы зависят от магазина. "
         "При оплате самозанятому чек НПД оформляет исполнитель через «Мой налог».\n"
         "• При импорте книг укажите колонку с названиями и проверьте предпросмотр. "
         "Пустые названия и «Без названия» не импортируются; при массовых пропусках сервис предупреждает.\n"
@@ -4323,20 +4448,12 @@ def _mail_theme(value):
     return value if isinstance(value, str) and value in _MAIL_PALETTES else 'green'
 
 
-def _wrap_mail(title, code, footer, theme='green', ttl=600):
+def _wrap_mail(title, code, footer, theme='green'):
     """Почтовые клиенты не наследуют CSS сайта: все цвета задаём явно."""
     p = _MAIL_PALETTES[_mail_theme(theme)]
     safe_title = html_escape(str(title))
     safe_code = html_escape(str(code))
     safe_footer = html_escape(str(footer))
-    token = secrets.token_urlsafe(24)
-    with copy_code_lock:
-        now = time.time()
-        for old, item in list(copy_code_tokens.items()):
-            if item['expires'] <= now:
-                copy_code_tokens.pop(old, None)
-        copy_code_tokens[token] = {'code': str(code), 'theme': _mail_theme(theme), 'expires': now + ttl}
-    copy_url = html_escape(SITE_URL + '/copy-code/' + token, quote=True)
     return f'''<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="margin:0;padding:0;background:{p['outer']};font-family:Arial,Helvetica,sans-serif;color:{p['text']}">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:{p['outer']};border-collapse:collapse"><tr><td align="center" style="padding:36px 12px">
@@ -4349,47 +4466,22 @@ def _wrap_mail(title, code, footer, theme='green', ttl=600):
 <span style="display:block;font-size:12px;color:{p['muted']};padding-bottom:8px">КОД ПОДТВЕРЖДЕНИЯ</span>
 <strong style="display:block;font-size:34px;letter-spacing:7px;line-height:1.25;color:{p['accent']};font-family:Consolas,Menlo,monospace;user-select:all;-webkit-user-select:all">{safe_code}</strong>
 </div></td></tr>
- <tr><td align="center" style="padding:16px 24px 0"><a href="{copy_url}" style="display:inline-block;padding:11px 20px;border-radius:10px;border:1px solid {p['line']};background:{p['accent_bg']};color:{p['accent']};font-size:14px;font-weight:700;text-decoration:none">Скопировать код</a></td></tr>
 <tr><td align="center" style="padding:18px 24px 4px;font-size:14px;color:{p['text']}">{safe_footer}</td></tr>
- <tr><td align="center" style="padding:0 24px 24px;font-size:12px;line-height:1.6;color:{p['muted']}">Кнопка откроет страницу для копирования. Если вы не запрашивали письмо, проигнорируйте его.</td></tr>
-</table><p style="font-size:11px;color:{p['muted']};padding:14px">sverka-fsem.ru · Пожалуйста, не отвечайте на это письмо.</p>
+ <tr><td align="center" style="padding:0 24px 24px;font-size:12px;line-height:1.6;color:{p['muted']}">Выделите цифры кода и скопируйте их. Если вы не запрашивали письмо, проигнорируйте его.</td></tr>
+</table>
 </td></tr></table></body></html>'''
 
 
 def send_verification_email(to, code, theme='green'):
-    return send_email(to, 'Код подтверждения',
+    return send_email(to, f'Код подтверждения: {code}',
                       _wrap_mail('Код подтверждения', code, 'Действует 10 минут', theme),
                       body_plain=f'{BRAND_NAME}\nКод подтверждения: {code}\nДействует 10 минут.\nЕсли вы не запрашивали код, проигнорируйте письмо.')
 
 
 def send_reset_email(to, code, theme='green'):
-    return send_email(to, 'Восстановление пароля',
-                      _wrap_mail('Восстановление пароля', code, 'Действует 15 минут', theme, ttl=900),
+    return send_email(to, f'Код восстановления: {code}',
+                      _wrap_mail('Восстановление пароля', code, 'Действует 15 минут', theme),
                       body_plain=f'{BRAND_NAME}\nКод восстановления: {code}\nДействует 15 минут.\nЕсли вы не запрашивали код, проигнорируйте письмо.')
-
-
-@app.route('/copy-code/<token>')
-def copy_code_page(token):
-    if not re.fullmatch(r'[A-Za-z0-9_-]{32,64}', token):
-        return 'Ссылка недействительна', 404
-    with copy_code_lock:
-        item = copy_code_tokens.get(token)
-        if item and item['expires'] <= time.time():
-            copy_code_tokens.pop(token, None)
-            item = None
-    if not item:
-        return 'Срок действия ссылки истёк. Запросите новый код.', 410
-    p = _MAIL_PALETTES[item['theme']]
-    code = html_escape(item['code'], quote=True)
-    html = f'''<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Скопировать код — {BRAND_NAME}</title>
-<style>body{{margin:0;min-height:100vh;display:grid;place-items:center;background:{p['outer']};color:{p['text']};font:15px Arial,sans-serif}}main{{box-sizing:border-box;width:min(420px,calc(100% - 32px));padding:32px;text-align:center;background:{p['card']};border:1px solid {p['line']};border-radius:18px}}h1{{font-size:22px}}input{{box-sizing:border-box;width:100%;margin:12px 0;padding:14px;text-align:center;letter-spacing:6px;font-size:28px;font-weight:bold;color:{p['accent']};background:{p['accent_bg']};border:1px solid {p['line']};border-radius:10px}}button{{padding:11px 22px;background:{p['accent_bg']};border:1px solid {p['line']};border-radius:10px;color:{p['accent']};font:700 14px Arial;cursor:pointer}}p{{color:{p['muted']};line-height:1.5}}</style></head>
-<body><main><h1>Код подтверждения</h1><p>Нажмите кнопку и вставьте код в форму, где запрашивали письмо.</p><input id="code" value="{code}" readonly aria-label="Код подтверждения"><button id="copy" type="button">Скопировать код</button><p id="status" role="status"></p></main>
-<script>document.getElementById('copy').onclick=async function(){{var field=document.getElementById('code');try{{await navigator.clipboard.writeText(field.value)}}catch(e){{field.select();document.execCommand('copy')}}document.getElementById('status').textContent='Код скопирован';}};</script></body></html>'''
-    response = Response(html, mimetype='text/html')
-    response.headers['Cache-Control'] = 'no-store'
-    response.headers['Referrer-Policy'] = 'no-referrer'
-    response.headers['X-Robots-Tag'] = 'noindex'
-    return response
 
 
 def send_admin_new_request(username, email):
@@ -4462,7 +4554,7 @@ FOOTER = '''<footer class="site-footer footer-columns">
   <div><div class="footer-brand"><span class="theme-logo" aria-hidden="true"></span><strong>Помощник библиотекаря</strong></div><p>Сверка фонда с ФСЭМ и учёт библиотеки.</p><a href="/">Главная</a><a href="/app">Сверка</a><a href="/library">Библиотека</a><a href="/desktop/download">Скачать приложение <span class="app-new-badge">NEW</span></a></div>
   <div><strong>Помощь</strong><a href="/faq">Вопросы и ответы</a><a href="/info">Инструкции</a><a href="/support">Поддержка</a>{% if session.user %}<a href="/profile">Личный кабинет</a>{% else %}<a href="/login">Вход</a><a href="/register">Регистрация</a>{% endif %}</div>
   <div><strong>Документы</strong><a href="/privacy">Конфиденциальность</a><a href="/legal/policy">Обработка данных</a><a href="/legal/offer">Публичная оферта</a><a href="/legal/consent">Согласие на обработку данных</a><a href="/legal/consent-files">Согласие на файлы и фото</a><a href="/legal/cookie">Cookie</a></div>
-  <div><strong>Исполнитель</strong><a href="/legal/operator">Сведения об исполнителе</a><span>ФИО: Муратов Ринат Ранисович</span><span>ИНН: 026007122114</span><a href="mailto:sverka-fsem@mail.ru">sverka-fsem@mail.ru</a></div>
+  <div><strong>Исполнитель</strong><a href="/legal/operator">Сведения об исполнителе</a><span>ФИО: Муратов Ринат Ранисович</span><span>ИНН: 026007122114</span><a href="mailto:sverka-fsem@mail.ru">sverka-fsem@mail.ru</a><span class="footer-copy">© 2026 Помощник библиотекаря · sverka-fsem.ru</span></div>
 </footer>'''
 
 # ============================================================
@@ -4507,6 +4599,10 @@ body.inv-modal-open #__cookieBanner{display:none!important}
 .inv-note{font-size:11.5px;color:var(--fg-3);margin-top:12px;line-height:1.5}
 .inv-hint{display:block;font-weight:400;font-size:11.5px;line-height:1.45;color:var(--fg-3);margin-top:5px;letter-spacing:0}
 @media (max-width:520px){.inv-row{grid-template-columns:1fr}}
+.inv-payer{display:grid;grid-template-columns:1fr 1fr;gap:5px;padding:4px;background:var(--bg-0);border:1px solid var(--line);border-radius:10px;margin:0 0 14px}
+.inv-payer button{border:1px solid transparent;background:transparent;border-radius:8px;padding:9px 6px;font:inherit;font-size:12.5px;color:var(--fg-2);cursor:pointer}
+.inv-payer button.on{background:var(--bg-2);color:var(--accent);font-weight:700;border-color:rgba(var(--accent-rgb),.35)}
+.inv-row.one{grid-template-columns:1fr}
 </style>
 <div class="inv-back" id="invBack" aria-hidden="true">
   <div class="inv-card" role="dialog" aria-modal="true" aria-labelledby="invTitle">
@@ -4522,12 +4618,16 @@ body.inv-modal-open #__cookieBanner{display:none!important}
         </select>
         <span class="inv-hint">Пакет определяет цену, срок доступа и количество сверок. Для организации можно выбрать подходящий срок.</span>
       </label>
-      <label>Организация или ИП
+      <div class="inv-payer" role="group" aria-label="Кто платит">
+        <button type="button" class="on" data-payer="org">Организация / ИП</button>
+        <button type="button" data-payer="person">Физическое лицо</button>
+      </div>
+      <label><span id="invOrgLabel">Организация или ИП</span>
         <input type="text" id="invOrg" placeholder="МБУК «Центральная библиотека»" maxlength="200" required>
-        <span class="inv-hint">Официальное название для согласования заявки.</span>
+        <span class="inv-hint" id="invOrgHint">Официальное название для согласования заявки.</span>
       </label>
-      <div class="inv-row">
-        <label>ИНН
+      <div class="inv-row" id="invRow">
+        <label id="invInnWrap">ИНН
           <input type="text" id="invInn" inputmode="numeric" placeholder="10 или 12 цифр" maxlength="12" required>
           <span class="inv-hint">10 цифр у организации, 12 у ИП или самозанятого. Без ИНН счёт не выставить.</span>
         </label>
@@ -4563,6 +4663,14 @@ body.inv-modal-open #__cookieBanner{display:none!important}
 <script>
 (function(){
   if(window.openInvoice) return;
+  window.goInvoice=function(plan, payer){
+    var q=['plan='+encodeURIComponent(plan||'base')];
+    if(plan==='custom' && typeof customParams==='function'){
+      var c=customParams(); q.push('days='+c.days, 'searches='+c.searches);
+    }
+    if(payer==='person') q.push('payer=person');
+    location.href='/invoice?'+q.join('&');
+  };
   window.fsemValidInn=function(value){
     if(!/^\d{10}(?:\d{2})?$/.test(value))return false;
     const n=Array.from(value,Number),check=(weights)=>weights.reduce((sum,w,i)=>sum+w*n[i],0)%11%10;
@@ -4583,6 +4691,28 @@ body.inv-modal-open #__cookieBanner{display:none!important}
     if(at<0)return;
     mailDomainField.value=this.value.slice(at+1).trim();
     this.value=this.value.slice(0,at).trim();
+  });
+
+  var payer = 'org';
+  var orgLabel = document.getElementById('invOrgLabel');
+  var orgHint = document.getElementById('invOrgHint');
+  var orgInput = document.getElementById('invOrg');
+  var innWrap = document.getElementById('invInnWrap');
+  var rowEl = document.getElementById('invRow');
+  function setPayer(p){
+    payer = (p === 'person') ? 'person' : 'org';
+    back.querySelectorAll('.inv-payer button').forEach(function(b){
+      b.classList.toggle('on', b.getAttribute('data-payer') === payer);
+    });
+    if(orgLabel) orgLabel.textContent = payer === 'person' ? 'ФИО плательщика' : 'Организация или ИП';
+    if(orgInput) orgInput.placeholder = payer === 'person' ? 'Иванова Мария Петровна' : 'МБУК «Центральная библиотека»';
+    if(orgHint) orgHint.textContent = payer === 'person' ? 'Полностью, как в документе — на это имя выставим счёт.' : 'Официальное название для согласования заявки.';
+    if(innWrap) innWrap.style.display = payer === 'person' ? 'none' : '';
+    if(rowEl) rowEl.classList.toggle('one', payer === 'person');
+    var e = document.getElementById('invErr'); if(e){ e.textContent = ''; e.classList.remove('show'); }
+  }
+  back.querySelectorAll('.inv-payer button').forEach(function(b){
+    b.addEventListener('click', function(){ setPayer(b.getAttribute('data-payer')); });
   });
 
   function setLine(plan){
@@ -4614,7 +4744,16 @@ body.inv-modal-open #__cookieBanner{display:none!important}
   window.openInvoice = function(plan){
     lastPlan = plan || 'max';
     setLine(lastPlan);
-    if(planSel) planSel.value = lastPlan;
+    if(planSel){
+      var oldCustom = planSel.querySelector('option[value="custom"]');
+      if(oldCustom) oldCustom.remove();
+      if(lastPlan === 'custom'){
+        var co = document.createElement('option');
+        co.value = 'custom'; co.textContent = 'Свой тариф';
+        planSel.appendChild(co);
+      }
+      planSel.value = lastPlan;
+    }
     showErr('');
     var em = document.getElementById('invMailName');
     var org = document.getElementById('invOrg');
@@ -4632,7 +4771,7 @@ body.inv-modal-open #__cookieBanner{display:none!important}
     var b = e.target.closest('[data-invoice]');
     if(!b) return;
     e.preventDefault();
-    window.openInvoice(b.getAttribute('data-invoice') || 'max');
+    window.goInvoice(b.getAttribute('data-invoice') || 'max');
   });
 
   document.getElementById('invForm').addEventListener('submit', async function(e){
@@ -4646,8 +4785,8 @@ body.inv-modal-open #__cookieBanner{display:none!important}
     var phoneDigits = phone.replace(/\D/g, '');
     if(phoneDigits.charAt(0)==='8' && phoneDigits.length===11)phoneDigits='7'+phoneDigits.slice(1);
     var comment = (document.getElementById('invComment').value || '').trim();
-    if(org.length<4||org.split(/\s+/).length<2||!/[A-Za-zА-Яа-яЁё]{3}/.test(org)){showErr('Укажите полное название организации или ФИО ИП',document.getElementById('invOrg'));return}
-    if(!window.fsemValidInn(inn)){showErr('Проверьте ИНН и контрольное число',document.getElementById('invInn'));return}
+    if(org.length<4||org.split(/\s+/).length<2||!/[A-Za-zА-Яа-яЁё]{3}/.test(org)){showErr(payer==='person'?'Укажите ФИО полностью — фамилия, имя':'Укажите полное название организации или ФИО ИП',document.getElementById('invOrg'));return}
+    if(payer==='org' && !window.fsemValidInn(inn)){showErr('Проверьте ИНН и контрольное число',document.getElementById('invInn'));return}
     if(!/^\+?[\d\s()\-]+$/.test(phone)||!/^7\d{10}$/.test(phoneDigits)){showErr('Укажите телефон в формате +7 900 000-00-00',document.getElementById('invPhone'));return}
     if(!/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}$/.test(email)||email.includes('..')){showErr('Проверьте e-mail',document.getElementById('invMailName'));return}
     var planId = planSel ? planSel.value : lastPlan;
@@ -4658,15 +4797,18 @@ body.inv-modal-open #__cookieBanner{display:none!important}
     try{
       var r = await fetch('/api/invoice_request', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify(Object.assign({plan:planId, org:org, inn:inn, email:email, phone:phone, comment:comment},
+        body: JSON.stringify(Object.assign({plan:planId, payer:payer, org:org, inn:(payer==='org'?inn:''), email:email, phone:phone, comment:comment},
           planId === 'custom' && typeof customParams === 'function' ? customParams() : {}))
       });
       var j = await r.json().catch(function(){ return {}; });
       if(j.success){
+        if(j.redirect_url){ window.location.href = j.redirect_url; return; }
         close();
-        if(window.toastOk) toastOk('Заявка на счёт отправлена', 'Ответим на ' + email + ' в течение рабочего дня');
-        else siteAlert('Заявка на счёт отправлена');
+        if(window.toastOk) toastOk(j.auto ? 'Счёт готов' : 'Заявка отправлена',
+          j.message || ('Ответим на ' + email));
+        else siteAlert(j.message || 'Заявка на счёт отправлена');
         document.getElementById('invForm').reset();
+        setPayer('org');
       } else {
         showErr(j.error || 'Не удалось отправить заявку');
       }
@@ -5025,10 +5167,11 @@ select:-webkit-autofill {
       });
       var j = await r.json().catch(function(){ return {}; });
       if(j.success){
-        if(window.toastOk) toastOk('Заявка на счёт отправлена', 'Ответим на ' + email + ' в течение рабочего дня');
+        if(j.redirect_url){ window.location.href = j.redirect_url; return; }
+        if(window.toastOk) toastOk(j.auto ? 'Счёт готов' : 'Заявка отправлена', j.message || ('Ответим на ' + email));
         var okEl = document.getElementById('invfOk');
         if(okEl){
-          okEl.textContent = 'Заявка отправлена. Ответим на ' + email + ' в течение рабочего дня.';
+          okEl.textContent = j.message || ('Заявка отправлена. Ответим на ' + email + '.');
           okEl.style.display = 'block';
           try{ okEl.scrollIntoView({block:'nearest'}); }catch(e){}
         }
@@ -5563,6 +5706,7 @@ input,textarea,select{font-family:inherit}
     display:flex;justify-content:center;gap:16px;flex-wrap:wrap}
 .site-footer a{color:var(--fg-2);display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:6px}
 .site-footer a:hover{color:var(--accent);background:var(--bg-2);text-decoration:none}
+.site-copy{display:none}.footer-copy{display:block;margin-top:10px;color:var(--fg-3);font-size:12px;line-height:1.45;letter-spacing:.01em}
 details.help-block{background:var(--bg-1);border:1px solid var(--line);border-radius:14px;margin-bottom:10px;overflow:hidden}
 details.help-block[open]{border-color:rgba(var(--accent-rgb),0.3)}
 details.help-block summary{padding:14px 48px 14px 18px;cursor:pointer;font-weight:600;font-size:14px;color:var(--fg-0);list-style:none;display:flex;align-items:center;gap:10px;user-select:none;position:relative}
@@ -8872,20 +9016,6 @@ body.sb-collapsed .nav-brand[data-tip]::after{
 body.sb-collapsed .nav-link[data-tip]:hover::after,
 body.sb-collapsed .nav-brand[data-tip]:hover::after{opacity:1}
 
-/* Счётчик сверок на иконке "Тариф" */
-body.sb-collapsed .nav-sidebar a[href="/tariff"]{position:relative}
-body.sb-collapsed .nav-sidebar a[href="/tariff"][data-count]::before{
-  content:attr(data-count);
-  position:absolute;top:3px;right:8px;
-  min-width:16px;height:16px;padding:0 4px;
-  background:var(--accent);border-radius:8px;
-  font-size:9px;font-weight:700;color:#fff;
-  display:flex;align-items:center;justify-content:center;
-  line-height:1;box-sizing:border-box;
-  border:none;width:auto;height:16px;
-}
-body.sb-collapsed .nav-sidebar a[href="/tariff"].tariff-expired::before{background:#ff6b6b}
-
 @media(max-width:900px){
   body.has-sidebar{padding-left:0 !important}
   .nav-sidebar{width:260px !important;transform:translateX(-100%)}
@@ -8904,7 +9034,6 @@ body.sb-collapsed .nav-sidebar a[href="/tariff"].tariff-expired::before{backgrou
   body.sb-collapsed .nav-link .nav-notif-dot{position:static;margin-left:auto}
   body.sb-collapsed .nav-link[data-tip]::after,
   body.sb-collapsed .nav-brand[data-tip]::after{display:none}
-  body.sb-collapsed .nav-sidebar a[href="/tariff"][data-count]::before{display:none}
 }
 
 /* ===== Финальная полировка навигации и аккаунта ===== */
@@ -8931,6 +9060,57 @@ html[data-theme="dark"] .app-new-badge{background:#172a42;border-color:#345d83;c
 html[data-theme="light"] .app-new-badge{background:#e8f0fd;border-color:#b9d1f6;color:#285d9f}
 .desktop-download-link>span:first-of-type{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 body.sb-collapsed .nav-link.desktop-download-link .app-new-badge{display:inline-flex!important;position:absolute;top:3px;right:3px;margin:0;padding:0 3px;font-size:7px;line-height:1.4;z-index:2}
+/* Держим все разделы на виду при обычной высоте окна. */
+.nav-sidebar .nav-brand-row{min-height:50px;padding:8px 12px 8px 14px}
+.nav-sidebar .nav-brand{gap:9px}
+.nav-sidebar .nav-brand span:not(.theme-logo){font-size:13.5px;line-height:1.2}
+.nav-sidebar .nav-brand .theme-logo{width:28px;height:28px}
+.nav-sidebar .nav-section.nav-top{padding:7px 8px;gap:2px}
+.nav-sidebar .nav-link{min-height:38px;padding:7px 11px;gap:10px;font-size:14px;line-height:1.2;box-sizing:border-box}
+.nav-sidebar .nav-link svg{width:19px;height:19px}
+.nav-sidebar .sb-title{padding:0 10px 3px;font-size:10px}
+.nav-sidebar .nav-spacer{min-height:0}
+.nav-sidebar .nav-tariff-info{padding:7px 9px;margin:3px 8px 4px;font-size:11.5px;line-height:1.35}
+.nav-sidebar .nav-tariff-info>div{margin-bottom:3px!important;font-size:10px!important}
+.nav-sidebar .nav-bottom{padding:4px 8px 8px!important}
+.nav-sidebar .sb-acc-wrap{margin:0!important}
+.nav-sidebar .sb-acc-btn{min-height:40px!important;padding:8px 11px!important}
+@media(min-width:901px){
+  body.sb-collapsed .nav-sidebar .nav-brand-row{min-height:0;padding:7px 0}
+  body.sb-collapsed .nav-sidebar .sb-collapse-btn{margin:3px auto 0}
+  body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn){min-height:38px;padding:7px 0;margin:0 6px}
+  body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn) svg{width:20px;height:20px}
+  body.sb-collapsed .nav-sidebar .nav-section.nav-bottom{padding:5px 0 8px!important}
+  body.sb-collapsed .nav-sidebar .sb-acc-btn{height:42px!important;min-height:42px!important}
+}
+@media(max-height:700px){
+  .nav-sidebar .nav-brand-row{min-height:46px;padding-top:6px;padding-bottom:6px}
+  .nav-sidebar .nav-link{min-height:35px;padding-top:6px;padding-bottom:6px;font-size:13.5px}
+  .nav-sidebar .nav-link svg{width:18px;height:18px}
+  .nav-sidebar .nav-section.nav-top{padding-top:5px;padding-bottom:5px;gap:1px}
+  .nav-sidebar .nav-tariff-info{padding:5px 8px;line-height:1.25}
+  .nav-sidebar .sb-acc-btn{min-height:37px!important;padding-top:6px!important;padding-bottom:6px!important}
+  body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn){min-height:34px;padding-top:6px;padding-bottom:6px}
+  body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn) svg{width:19px;height:19px}
+}
+@media(max-height:560px){
+  .nav-sidebar .nav-brand-row{min-height:42px;padding-top:4px;padding-bottom:4px}
+  .nav-sidebar .nav-link{min-height:31px;padding-top:4px;padding-bottom:4px;font-size:13.5px}
+  .nav-sidebar .nav-link svg{width:18px;height:18px}
+  .nav-sidebar .nav-section.nav-top{padding-top:3px;padding-bottom:3px}
+  .nav-sidebar .nav-tariff-info{padding:4px 7px;line-height:1.2}
+  .nav-sidebar .sb-acc-btn{min-height:34px!important;padding-top:4px!important;padding-bottom:4px!important}
+  body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn){min-height:30px;padding-top:4px;padding-bottom:4px}
+  body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn) svg{width:18px;height:18px}
+}
+@media(min-width:901px) and (max-height:500px){
+  body.sb-collapsed .nav-sidebar .nav-brand-row{padding:3px 0}
+  body.sb-collapsed .nav-sidebar .sb-collapse-btn{margin:0 auto}
+  body.sb-collapsed .nav-sidebar .nav-section.nav-top{padding:1px 6px;gap:0}
+  body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn){min-height:27px;padding:3px 0;margin:0 4px}
+  body.sb-collapsed .nav-sidebar .nav-section.nav-bottom{padding:1px 0 3px!important}
+  body.sb-collapsed .nav-sidebar .sb-acc-btn{height:36px!important;min-height:36px!important}
+}
 '''
 
 _MODE_TABS_CSS = """
@@ -9353,6 +9533,8 @@ _HINTS_JS = r'''<script>
     ['.nav-section.nav-top a[href="/messenger"]','Чаты: поддержка, ИИ-помощник и системные уведомления',1],
     ['.nav-section.nav-top a[href="/notifications"]','Уведомления: готовые сверки, ответы поддержки, обновления ФСЭМ',1],
     ['.nav-section.nav-top a[href="/faq"]','База знаний: вопросы и ответы по сверке, оплате и работе сервиса',1],
+    ['.nav-section.nav-top a[href="/tariff"]','Тариф и доступ: пакеты, продление и оплата',1],
+    ['.nav-section.nav-top a[href="/profile"]','Личный кабинет: настройки, уведомления и безопасность',1],
     ['#sbTariffInfo','Ваш доступ: сколько сверок осталось и до какого срока',1],
     ['#sbAccBtn','Аккаунт: тариф, личный кабинет, подсказки, тема, выход',1],
     ['.sb-acc-item[href="/tariff"]','Тариф и оплата: пакеты, продление, счёт для организации',1],
@@ -9982,6 +10164,9 @@ label:has(> input[type="radio"]):not(.acct-switch label):focus-within::before{
 @media(max-width:720px){.site-back-link,#__mtBackBtn{top:12px!important;left:12px!important;padding:8px 11px!important;font-size:12px!important}}
 a.back{display:inline-flex;align-items:center;gap:7px;padding:9px 14px;border:1px solid var(--line-strong);border-radius:10px;background:var(--bg-1);color:var(--fg-1);font-weight:600;text-decoration:none;transition:border-color .15s,color .15s,background .15s}
 a.back:hover{border-color:var(--accent);color:var(--accent);background:var(--bg-2);text-decoration:none}
+/* Единая кнопка «Назад» (как в /login) на всех страницах */
+a.back-link>svg{margin:0}
+a.back-link>span{line-height:1}
 /* Нативные details без своей стрелки: скрываем маркер браузера и рисуем красивый chevron, как на FAQ */
 details summary::-webkit-details-marker{display:none}
 details summary{list-style:none}
@@ -10052,6 +10237,8 @@ def _sidebar_html(active=''):
 <a href="/stats" class="{c('stats','act')}" nav-extra data-tip="Статистика"><svg viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg><span>Статистика</span></a>
 <a href="/messenger" class="{c('messenger','notifications')}" nav-extra data-tip="Чаты"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="15" rx="3"/><path d="M7 19l-4 3v-6M8 9h8M8 13h5"/></svg><span>Чаты</span><span class="nav-notif-dot" id="navMsgBadge"></span></a>
 <a href="/faq" class="{c('faq')}" nav-extra data-tip="FAQ"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 015.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span>FAQ</span></a>
+<a href="/tariff" class="{c('tariff')}" data-tip="Тариф и доступ"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="3"/></svg><span>Тариф и доступ</span></a>
+<a href="/profile" class="{c('profile')}" data-tip="Личный кабинет"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 016-6h4a6 6 0 016 6v1"/></svg><span>Личный кабинет</span></a>
 </nav>
 <div class="nav-spacer"></div>
 <div class="nav-tariff-info" id="sbTariffInfo">
@@ -11055,11 +11242,11 @@ async function __loadSbTariff(){
     var tariffLink = document.querySelector('.nav-sidebar a[href="/tariff"]');
     if(tariffLink){
       if(d.left != null){
-        tariffLink.setAttribute('data-count', d.left > 99 ? '99+' : String(d.left));
-        var __baseTip = 'Тариф';
-        tariffLink.setAttribute('data-tip', __baseTip + ' · осталось ' + (d.left != null ? d.left : '—') + ' сверок');
+        var tariffHint = 'Тариф и доступ · осталось ' + d.left + ' сверок';
+        tariffLink.setAttribute('data-tip', tariffHint);
+        tariffLink.setAttribute('aria-label', tariffHint);
+        tariffLink.setAttribute('title', tariffHint);
       }
-      tariffLink.classList.toggle('tariff-expired', !!d.expired);
     }
   }catch(e){}
 }
@@ -11864,20 +12051,78 @@ html[data-theme="light"] table th{background:#f0f7f2!important}
 COMMON_HEAD = COMMON_HEAD.replace('</style>', _LIGHT_THEME_CSS + '</style>', 1)
 _THEME_FAVICON_JS = '''<script>
 (function(){
+  var browserTheme=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)');
   function update(){
     var theme=document.documentElement.getAttribute('data-theme')||'green';
     if(['green','dark','light'].indexOf(theme)<0) theme='green';
-    var url='/theme-logo/'+theme+'.png?v='+(theme==='light'?'4':'2');
+    var contrast=browserTheme&&browserTheme.matches?'browser-dark':'browser-light';
+    var base='/theme-favicon/'+contrast+'/'+theme;
     document.querySelectorAll('link[rel="icon"],link[rel="shortcut icon"],link[rel="apple-touch-icon"]').forEach(function(link){
+      var url=base+(link.rel==='apple-touch-icon'?'/180.png':'/32.png')+'?v=1';
       if(link.getAttribute('href')!==url){link.href=url;link.type='image/png';}
     });
   }
   update();
+  if(browserTheme){
+    if(browserTheme.addEventListener) browserTheme.addEventListener('change',update);
+    else if(browserTheme.addListener) browserTheme.addListener(update);
+  }
   new MutationObserver(update).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
 })();
 </script>'''
+
 COMMON_HEAD += _THEME_FAVICON_JS
 MARKET_HEAD += _THEME_FAVICON_JS
+SEO_LANDING_HTML = SEO_LANDING_HTML.replace('</head>', '<link rel="icon" type="image/png" href="/favicon.ico">' + _THEME_FAVICON_JS + '</head>', 1)
+
+# --- SEO verification + Яндекс.Метрика (из .env) ---
+def _seo_verification_tags():
+    tags = []
+    if YANDEX_VERIFICATION:
+        tags.append('<meta name="yandex-verification" content="%s">' % html_escape(YANDEX_VERIFICATION))
+    if GOOGLE_SITE_VERIFICATION:
+        tags.append('<meta name="google-site-verification" content="%s">' % html_escape(GOOGLE_SITE_VERIFICATION))
+    return '\n'.join(tags)
+
+def _yandex_metrika_snippet():
+    mid = (YANDEX_METRIKA_ID or '').strip()
+    if not mid or not mid.isdigit():
+        return ''
+    return (
+        '<!-- Yandex.Metrika counter -->\n'
+        '<script type="text/javascript">\n'
+        '(function(m,e,t,r,i,k,a){m[i]=m[i]||function(){(m[i].a=m[i].a||[]).push(arguments)};\n'
+        'm[i].l=1*new Date();\n'
+        'for (var j = 0; j < document.scripts.length; j++) {if (document.scripts[j].src === r) { return; }}\n'
+        'k=e.createElement(t),a=e.getElementsByTagName(t)[0],k.async=1,k.src=r,a.parentNode.insertBefore(k,a)})\n'
+        '(window, document, "script", "https://mc.yandex.ru/metrika/tag.js", "ym");\n'
+        'ym(%s, "init", {clickmap:true, trackLinks:true, accurateTrackBounce:true, webvisor:true});\n'
+        '</script>\n'
+        '<noscript><div><img src="https://mc.yandex.ru/watch/%s" style="position:absolute; left:-9999px;" alt="" /></div></noscript>\n'
+        '<!-- /Yandex.Metrika counter -->'
+    ) % (mid, mid)
+
+_seo_tags = _seo_verification_tags()
+_metrika_js = _yandex_metrika_snippet()
+if _seo_tags:
+    COMMON_HEAD = _seo_tags + '\n' + COMMON_HEAD
+    MARKET_HEAD = _seo_tags + '\n' + MARKET_HEAD
+if _metrika_js:
+    COMMON_HEAD += '\n' + _metrika_js
+    MARKET_HEAD += '\n' + _metrika_js
+    print('[METRIKA] счётчик подключен')
+else:
+    print('[METRIKA] YANDEX_METRIKA_ID не задан — счётчик выключен')
+
+# SEO_LANDING_HTML собирается раньше MARKET_HEAD — дописываем meta/метрику сюда
+try:
+    if _seo_tags:
+        SEO_LANDING_HTML = SEO_LANDING_HTML.replace('<head>', '<head>\n' + _seo_tags, 1)
+    if _metrika_js:
+        SEO_LANDING_HTML = SEO_LANDING_HTML.replace('</body>', _metrika_js + '\n</body>', 1)
+except NameError:
+    pass
+
 
 # LANDING_HTML
 # ============================================================
@@ -11898,20 +12143,23 @@ LANDING_HTML = '''<!DOCTYPE html>
 <style>
 .lp-sprite{display:none}
 .lp-page{overflow-x:hidden;overflow-x:clip}
-.lp-shell{max-width:1240px;margin:0 auto;padding:0 28px}
+.lp-shell{max-width:1240px;width:100%;margin:0 auto;padding:0 24px;box-sizing:border-box}
 .lp-ic{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
 .lp-header{position:sticky;top:0;z-index:80;background:color-mix(in srgb,var(--bg-0) 88%,transparent);backdrop-filter:blur(14px);border-bottom:1px solid var(--line-soft);transition:box-shadow .2s,border-color .2s}
 .lp-header.scrolled{box-shadow:0 10px 30px rgba(0,0,0,.18);border-color:var(--line)}
-.lp-nav{height:72px;display:flex;align-items:center;gap:20px}
-.lp-brand{display:inline-flex;align-items:center;gap:10px;color:var(--fg-0)!important;text-decoration:none;font-weight:800;font-size:15px;white-space:nowrap}
+.lp-nav{height:64px;display:flex;flex-wrap:nowrap;align-items:center;justify-content:flex-start;gap:12px;padding:0;box-sizing:border-box;width:100%;max-width:100%}
+.lp-brand{display:inline-flex;align-items:center;gap:8px;color:var(--fg-0)!important;text-decoration:none;font-weight:800;font-size:14px;white-space:nowrap;min-width:0;flex:0 0 auto}
+.lp-brand span:last-child{overflow:hidden;text-overflow:ellipsis}
 .lp-brand img{max-height:32px;max-width:36px;object-fit:contain}
 .lp-brand .lp-logo{width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
 .lp-brand .lp-logo svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.lp-nav-links{display:flex;align-items:center;gap:22px;margin-left:14px}
-.lp-nav-links a{color:var(--fg-1)!important;text-decoration:none;font-size:13px;font-weight:600;white-space:nowrap}
+.lp-nav-links{display:flex;align-items:center;gap:14px;margin:0;min-width:0;flex:1 1 auto;flex-wrap:nowrap;overflow:hidden}
+.lp-nav-links a{color:var(--fg-1)!important;text-decoration:none;font-size:12.5px;font-weight:600;white-space:nowrap}
 .lp-nav-links a:hover{color:var(--accent-hi)!important}
-.lp-nav-actions{margin-left:auto;display:flex;align-items:center;gap:10px}
-.lp-nav-actions .lp-btn{white-space:nowrap}
+.lp-nav-actions{margin-left:auto;display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:nowrap;flex:0 0 auto}
+.lp-nav-actions .lp-btn{white-space:nowrap;flex:0 0 auto;padding:8px 12px;font-size:12.5px}
+.lp-header .lp-shell{overflow:visible}
+.lp-header{overflow-x:clip}
 .lp-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:10px;padding:10px 15px;font-size:13px;font-weight:700;text-decoration:none;white-space:nowrap;border:1px solid transparent;transition:transform .16s,box-shadow .16s,background .16s,border-color .16s}
 .lp-btn:hover{transform:translateY(-1px);text-decoration:none}
 .lp-btn.primary{background:linear-gradient(135deg,var(--accent-dim),var(--accent));color:#fff!important;box-shadow:0 8px 24px color-mix(in srgb,var(--accent) 26%,transparent)}
@@ -12151,13 +12399,21 @@ html[data-theme="light"] .app-new-badge{background:#e8f0fd;border-color:#b9d1f6;
   .lp-price{grid-template-columns:1fr}
   .lp-security{grid-template-columns:1fr}
 }
-@media(max-width:1300px){.lp-nav-links{display:none}}
+@media(max-width:1200px){
+  .lp-nav-links{gap:10px}
+  .lp-nav-links a{font-size:12px}
+  .lp-nav-actions{gap:5px}
+  .lp-nav-actions .lp-btn{padding:7px 10px;font-size:12px}
+}
+@media(max-width:1020px){
+  .lp-nav-links{display:none}
+}
 @media(max-width:760px){
   .lp-shell{padding:0 16px}
-  .lp-nav{height:auto;min-height:62px;gap:8px;flex-wrap:wrap;padding-top:8px;padding-bottom:8px}
-  .lp-nav-actions{width:100%;margin-left:0;overflow-x:auto;padding-bottom:2px}
-  .lp-nav-links{display:none}
-  .lp-btn{padding:9px 12px;font-size:12px}
+  .lp-nav{height:56px;gap:8px}
+  .lp-brand{font-size:13px}
+  .lp-nav-actions{gap:4px}
+  .lp-nav-actions .lp-btn{padding:7px 9px;font-size:11.5px}
   .lp-hero{padding-top:36px;padding-bottom:30px}
   .lp-hero h1{font-size:36px}
   .lp-lead{font-size:14.5px}
@@ -12797,7 +13053,7 @@ html[data-theme="light"] .app-new-badge{background:#e8f0fd;border-color:#b9d1f6;
       <div><div class="footer-brand"><span class="theme-logo" aria-hidden="true"></span><strong>Помощник библиотекаря</strong></div><span>Проверка фонда по ФСЭМ</span><a href="/">Главная</a><a href="/tariff">Тарифы</a><a href="/desktop/download">Скачать приложение <span class="app-new-badge">NEW</span></a></div>
       <nav aria-label="Помощь"><strong>Помощь</strong><a href="/faq">Вопросы и ответы</a><a href="/info">Инструкция</a><a href="/support">Поддержка</a></nav>
       <nav aria-label="Документы"><strong>Документы</strong><a href="/privacy">Конфиденциальность</a><a href="/legal/policy">Обработка данных</a><a href="/legal/offer">Оферта</a><a href="/legal/consent-files">Согласие на файлы</a><a href="/legal/cookie">Cookie</a></nav>
-      <div><strong>Исполнитель</strong><a href="/legal/operator">Сведения об исполнителе</a><span>ФИО: Муратов Ринат Ранисович</span><span>ИНН: 026007122114</span><a href="mailto:sverka-fsem@mail.ru">sverka-fsem@mail.ru</a></div>
+      <div><strong>Исполнитель</strong><a href="/legal/operator">Сведения об исполнителе</a><span>ФИО: Муратов Ринат Ранисович</span><span>ИНН: 026007122114</span><a href="mailto:sverka-fsem@mail.ru">sverka-fsem@mail.ru</a><span class="footer-copy">© 2026 Помощник библиотекаря · sverka-fsem.ru</span></div>
     </div>
   </div>
 </footer>
@@ -12933,7 +13189,7 @@ h1{font-size:26px;font-weight:800;margin-bottom:8px}
 </style></head>
 <body>
 <div class="container">
-<a href="javascript:history.back()" class="back">Назад</a>
+<a href="javascript:history.back()" class="back back-link"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg><span>Назад</span></a><script>(function(){var a=document.querySelector('a.back-link');if(a&&a.href.indexOf('history.back')>0&&history.length<2)a.href=(a.id==='loginBack')?'/':'/login';})();</script>
 <h1>{{ title }}</h1>
 <div class="subtitle">{{ subtitle }}</div>
 {{ body|safe }}
@@ -13490,7 +13746,7 @@ html[data-theme="green"] .faq-page details.faq-item{background:#102017!important
 <body class="faq-page has-sidebar">
 __SIDEBAR__
 <div class="container">
-<a href="/" class="back"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px" aria-hidden="true"><use href="#i-arrow-left"/></svg>На главную</a>
+<a href="javascript:history.back()" class="back back-link"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg><span>Назад</span></a>
 <h1>Вопросы и ответы по сверке фонда с ФСЭМ</h1>
 <div class="subtitle">Как часто сверять фонд, какие данные нужны, что делать при совпадении, как оформить отчёт и акт, сколько стоит доступ. Ответы для библиотекарей, школ, МРОМ и общественных организаций. Сервис сверяет каталог с Федеральным списком экстремистских материалов — <a href="/proverka-fonda">проверка фонда</a>, <a href="/sverka-kataloga">сверка каталога</a>.</div>
 <div class="mode-tabs faq-tabs" id="faqTabs">
@@ -14012,6 +14268,7 @@ h1{font-size:26px;font-weight:700;text-align:center;color:#fff}
 <body>
 <div class="container">
 <div class="auth-logo" style="text-align:center;margin-bottom:16px;"><span class="theme-logo" role="img" aria-label="Логотип Помощника библиотекаря"></span></div>
+<div style="text-align:center;margin-bottom:12px"><a href="javascript:history.back()" class="back back-link" id="loginBack"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg><span>Назад</span></a></div>
 <h1>Вход</h1>
 <div class="subtitle">{{ brand }}</div>
 <div class="hint-box">
@@ -15242,11 +15499,14 @@ APP_HTML = '''<!DOCTYPE html>
 .run-loc-seg button:disabled{opacity:.45;cursor:not-allowed}
 .run-loc-note{font-size:11.5px;color:var(--fg-3);line-height:1.45}
 @media(max-width:600px){.run-loc{grid-template-columns:1fr}}
-.file-options{margin:0 0 16px}
-.file-options summary{width:max-content;list-style:none;color:var(--fg-2);font-size:12.5px;cursor:pointer;padding:6px 0}
-.file-options summary::-webkit-details-marker{display:none}
-.file-options summary:hover{color:var(--accent)}
-.file-options[open] summary{margin-bottom:8px}
+.file-options{margin:18px 0 18px;background:var(--bg-1);border:1px solid var(--line);border-radius:14px;padding:4px 18px 6px}
+.file-options-head{padding:14px 0 10px;border-bottom:1px solid var(--line)}
+.file-options-head b{display:block;font-size:14px;font-weight:700;color:var(--fg-0)}
+.file-options-head span{display:block;font-size:12px;color:var(--fg-3);margin-top:2px}
+.file-options .auto-run-toggle{background:transparent;border:0;border-radius:0;padding:14px 0;margin:0}
+.file-options .auto-run-toggle+.auto-run-toggle{border-top:1px solid var(--line)}
+.file-options .auto-run-toggle:hover{border-color:var(--line)}
+@media(max-width:600px){.file-options #autoSyncBlock>div[style*="padding-left"]{padding-left:0!important}.file-options #btnSyncLibraryApp{margin-left:0!important;width:100%}}
 </style></head>
 <body class="has-sidebar">
 
@@ -15257,7 +15517,26 @@ APP_HTML = '''<!DOCTYPE html>
 <div class="container">
 <p style="margin:0 0 16px;color:var(--fg-2);font-size:13px">Загрузите список книг для сверки с ФСЭМ. <a href="/info?ctx=app">Инструкция</a></p>
 <form id="sf">
-<details class="file-options"><summary>Дополнительные настройки ▾</summary>
+<label style="display:block;font-size:13px;color:var(--fg-1);margin-bottom:8px;font-weight:600">Ваш файл</label>
+<div class="drop-zone" id="dz">
+<div class="icon"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 12 15 15"/></svg></div>
+<div class="text">Перетащите файл сюда или нажмите</div>
+<div style="color:var(--fg-3);font-size:12px;margin-top:4px">XLSX · XLS · DOCX · TXT · PDF (до 300 000 строк)</div>
+<div style="color:var(--fg-3);font-size:11.5px;margin-top:6px;line-height:1.45;max-width:460px">Нужна хотя бы колонка с названием книги, автор желателен. Первая строка — заголовки. Файл до 100 МБ, но не меньше 5 книг.</div>
+<div class="filename" id="fname"></div>
+<input type="file" id="f1" accept=".xlsx,.xls,.docx,.txt,.pdf">
+</div>
+<div class="file-info" id="finfo"></div>
+<input type="hidden" id="fpath">
+<div class="details-toggle" id="detT"><span>Подробная настройка колонок</span></div>
+<div class="details-panel" id="detP">
+<div class="form-row">
+<div><label>Название (номер колонки)</label><input type="number" id="tc" placeholder="авто" min="1" style="width:100%;padding:10px 14px;background:var(--bg-1);border:1px solid var(--line);border-radius:10px;color:var(--fg-0);font-size:14px;outline:none"><div style="font-size:11.5px;color:var(--fg-3);margin-top:5px;line-height:1.4">Номер колонки как в Excel: A=1, B=2. Оставьте «авто», если сервис угадал.</div></div>
+<div><label>Автор (номер колонки)</label><input type="number" id="ac" placeholder="авто" min="1" style="width:100%;padding:10px 14px;background:var(--bg-1);border:1px solid var(--line);border-radius:10px;color:var(--fg-0);font-size:14px;outline:none"><div style="font-size:11.5px;color:var(--fg-3);margin-top:5px;line-height:1.4">Если автора в файле нет — оставьте пустым: сверка пойдёт по названию.</div></div>
+</div>
+</div>
+<section class="file-options" aria-labelledby="fileOptTitle">
+<div class="file-options-head"><b id="fileOptTitle">Параметры сверки</b><span>Запуск после загрузки и фоновая сверка библиотеки</span></div>
 <div class="auto-run-toggle">
   <label class="switch">
     <input type="checkbox" id="autoRunToggle">
@@ -15293,25 +15572,7 @@ APP_HTML = '''<!DOCTYPE html>
     </button>
   </div>
 </div>
- </details>
-<label style="display:block;font-size:13px;color:var(--fg-1);margin-bottom:8px;font-weight:600">Ваш файл</label>
-<div class="drop-zone" id="dz">
-<div class="icon"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 12 15 15"/></svg></div>
-<div class="text">Перетащите файл сюда или нажмите</div>
-<div style="color:var(--fg-3);font-size:12px;margin-top:4px">XLSX · XLS · DOCX · TXT · PDF (до 300 000 строк)</div>
-<div style="color:var(--fg-3);font-size:11.5px;margin-top:6px;line-height:1.45;max-width:460px">Нужна хотя бы колонка с названием книги, автор желателен. Первая строка — заголовки. Файл до 100 МБ, но не меньше 5 книг.</div>
-<div class="filename" id="fname"></div>
-<input type="file" id="f1" accept=".xlsx,.xls,.docx,.txt,.pdf">
-</div>
-<div class="file-info" id="finfo"></div>
-<input type="hidden" id="fpath">
-<div class="details-toggle" id="detT"><span>Подробная настройка колонок</span></div>
-<div class="details-panel" id="detP">
-<div class="form-row">
-<div><label>Название (номер колонки)</label><input type="number" id="tc" placeholder="авто" min="1" style="width:100%;padding:10px 14px;background:var(--bg-1);border:1px solid var(--line);border-radius:10px;color:var(--fg-0);font-size:14px;outline:none"><div style="font-size:11.5px;color:var(--fg-3);margin-top:5px;line-height:1.4">Номер колонки как в Excel: A=1, B=2. Оставьте «авто», если сервис угадал.</div></div>
-<div><label>Автор (номер колонки)</label><input type="number" id="ac" placeholder="авто" min="1" style="width:100%;padding:10px 14px;background:var(--bg-1);border:1px solid var(--line);border-radius:10px;color:var(--fg-0);font-size:14px;outline:none"><div style="font-size:11.5px;color:var(--fg-3);margin-top:5px;line-height:1.4">Если автора в файле нет — оставьте пустым: сверка пойдёт по названию.</div></div>
-</div>
-</div>
+</section>
 <button type="submit" class="btn-submit" id="sbtn" disabled>Сначала загрузите файл</button>
 </form>
 <div class="status" id="status">
@@ -23249,6 +23510,30 @@ TARIFF_HTML = '''<!DOCTYPE html>
 .doc-note a:hover{text-decoration:underline}
 .doc-link{background:none;border:0;padding:0;color:var(--accent);font:600 13px inherit;cursor:pointer}
 .doc-link:hover{text-decoration:underline}
+
+.pay-sum{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:16px;padding:16px 18px;border-radius:14px;border:1px solid rgba(var(--accent-rgb),.28);background:linear-gradient(145deg,rgba(var(--accent-rgb),.12),rgba(var(--accent2-rgb),.04))}
+.pay-sum-kicker{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--accent);margin-bottom:4px}
+.pay-sum-title{font-size:16px;font-weight:750;color:var(--fg-0)}
+.pay-sum-sub{font-size:12.5px;color:var(--fg-2);line-height:1.5;margin-top:6px;max-width:42em}
+.pay-sum-price{font-size:28px;font-weight:800;color:var(--accent);letter-spacing:-.02em;white-space:nowrap}
+.pay-methods{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:0 0 14px}
+.pay-methods button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:12px 12px;border-radius:12px;border:1px solid var(--line-strong);background:var(--bg-0);color:var(--fg-1);font:inherit;cursor:pointer;text-align:left;transition:border-color .15s,background .15s,transform .12s}
+.pay-methods button:hover{border-color:var(--accent);transform:translateY(-1px)}
+.pay-methods button[aria-pressed="true"]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,var(--bg-0));box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 35%,transparent)}
+.pay-methods .pm-title{font-size:13.5px;font-weight:750;color:var(--fg-0)}
+.pay-methods .pm-sub{font-size:11px;color:var(--fg-2);line-height:1.35}
+.pay-cta{display:flex;align-items:center;justify-content:center;width:100%;padding:16px 20px;border:0;border-radius:14px;background:linear-gradient(135deg,#5ed67a,#3aa84c);color:#04210f;font:inherit;font-size:16px;font-weight:800;letter-spacing:.01em;cursor:pointer;box-shadow:0 10px 28px rgba(81,207,102,.28);transition:transform .15s,box-shadow .15s,filter .15s}
+.pay-cta:hover{transform:translateY(-1px);filter:brightness(1.04);box-shadow:0 14px 32px rgba(81,207,102,.34)}
+.pay-cta:active{transform:translateY(0)}
+.pay-cta[disabled]{opacity:.55;cursor:not-allowed;transform:none;box-shadow:none;filter:none}
+.pay-trust{display:flex;flex-wrap:wrap;gap:6px 10px;justify-content:center;margin:12px 0 4px;font-size:11.5px;color:var(--fg-3)}
+.pm-note{font-size:12px;color:var(--fg-3);line-height:1.5;text-align:center;margin-top:10px}
+.pm-note a{color:var(--accent)}
+@media(max-width:720px){
+  .pay-methods{grid-template-columns:1fr 1fr}
+  .pay-sum-price{font-size:24px}
+}
+
 </style></head>
 <body class="has-sidebar">
 ''' + _sidebar_html('tariff') + '''
@@ -23333,45 +23618,52 @@ TARIFF_HTML = '''<!DOCTYPE html>
     <div>
       <div class="pay-sum-kicker">{% if approved %}Продление доступа{% else %}Первый доступ{% endif %}</div>
       <div class="pay-sum-title" id="payPlanTitle">{{ default_plan.name }} · {{ default_plan.term }}</div>
-      <div class="pay-sum-sub">Доступ включается после подтверждения платежа{% if not online_pay %}; онлайн-оплата пока подключается{% endif %}</div>
+      <div class="pay-sum-sub">{% if online_pay %}Выберите способ и нажмите «Оплатить» — откроется защищённая страница ЮKassa. Доступ включится автоматически.{% else %}Онлайн-оплата пока не подключена. После настройки ЮKassa здесь появится кнопка оплаты.{% endif %}</div>
     </div>
     <div class="pay-sum-price"><span id="payPlanPrice">{{ default_plan.price_str }}</span> ₽</div>
   </div>
 
-  <div class="pay-grid">
-    <div class="pay-method main">
-      <div class="pm-head">
-        <span class="pm-ico"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg></span>
-        <div><b>Оплата онлайн</b><span>{% if online_pay %}Выберите способ оплаты на странице ЮKassa{% else %}Подключение платёжного сервиса ожидается{% endif %}</span></div>
-      </div>
-      <ul class="pm-list">
-        <li><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>Доступ включится сразу после оплаты</li>
-        <li><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>Подтверждение оплаты сохранится в аккаунте</li>
-        <li><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>Данные карты не проходят через сайт</li>
-      </ul>
-      <button type="button" id="payOnline" class="pm-btn" {% if not online_pay %}disabled aria-describedby="payOfflineHint"{% endif %}>Оплатить <span id="payBtnPrice">{{ default_plan.price_str }}</span> ₽</button>
-      <div class="pm-note" id="payOfflineHint">{% if online_pay %}СБП, карта и другие подключённые способы доступны на стороне ЮKassa{% else %}Онлайн-оплата пока не подключена; списания не будет.{% endif %}</div>
-    </div>
-
-    <div class="pay-method">
-      <div class="pm-head">
-        <span class="pm-ico"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></span>
-        <div><b>Счёт для организации</b><span>МРОМ, библиотеки, школы, НКО</span></div>
-      </div>
-      <ul class="pm-list">
-        <li><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>Согласуем документы и способ оплаты по заявке</li>
-        <li><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>Оплата по безналу с расчётного счёта</li>
-        <li><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>Доступ после поступления средств</li>
-      </ul>
-      <button type="button" class="pm-btn ghost" data-invoice="{{ default_plan_id }}" id="payInvoiceBtn">Запросить счёт</button>
-      <div class="pm-note">Заявка отправится администратору; детали счёта согласуем по почте</div>
-    </div>
+  {% if online_pay %}
+  <div class="pay-methods" id="payMethodGroup" role="group" aria-label="Способ оплаты">
+    <button type="button" data-pay-method="sbp" aria-pressed="true">
+      <span class="pm-title">СБП</span>
+      <span class="pm-sub">QR в приложении банка</span>
+    </button>
+    <button type="button" data-pay-method="bank_card" aria-pressed="false">
+      <span class="pm-title">Карта</span>
+      <span class="pm-sub">МИР, Visa, Mastercard</span>
+    </button>
+    <button type="button" data-pay-method="any" aria-pressed="false">
+      <span class="pm-title">ЮKassa</span>
+      <span class="pm-sub">Все способы на странице</span>
+    </button>
+    <button type="button" data-pay-method="invoice" aria-pressed="false">
+      <span class="pm-title">Счёт-ссылка</span>
+      <span class="pm-sub">Для оплаты позже / юрлиц</span>
+    </button>
   </div>
-  <div class="doc-note" style="margin-top:12px">Для самозанятого чек оформляется в «Мой налог» и передаётся покупателю отдельно. Если доступ не включился за 15 минут — <a href="/support">напишите в поддержку</a>. Условия и возврат — в <a href="/legal/offer">оферте</a>.</div>
+
+  <button type="button" id="payOnline" class="pay-cta">
+    Оплатить <span id="payBtnPrice">{{ default_plan.price_str }}</span> ₽
+  </button>
+  <div class="pay-trust">
+    <span>Защищённая оплата ЮKassa</span>
+    <span>·</span>
+    <span>Данные карты сайт не получает</span>
+    <span>·</span>
+    <span>Доступ сразу после оплаты</span>
+  </div>
+  <div class="pm-note" id="payOfflineHint">Счёт-ссылку можно открыть сразу или отправить на e-mail из профиля. Для самозанятого чек оформляется в «Мой налог» отдельно. Условия — в <a href="/legal/offer">оферте</a>.</div>
+  {% else %}
+  <button type="button" id="payOnline" class="pay-cta" disabled>
+    Оплата скоро · <span id="payBtnPrice">{{ default_plan.price_str }}</span> ₽
+  </button>
+  <div class="pm-note" id="payOfflineHint">Онлайн-эквайринг не настроен. Подключите ЮKassa в .env (YOOKASSA_SHOP_ID, YOOKASSA_SECRET_KEY). Если нужна помощь — <a href="/support">поддержка</a>.</div>
+  {% endif %}
 </div>
 
 <div class="card">
-  <h2>История заявок</h2>
+  <h2>История платежей</h2>
   {% if payments %}
     {% for p in payments %}
     <div class="history-row">
@@ -23395,7 +23687,7 @@ TARIFF_HTML = '''<!DOCTYPE html>
     </div>
     {% endfor %}
   {% else %}
-    <div class="empty">Заявок пока нет</div>
+    <div class="empty">Платежей пока нет</div>
   {% endif %}
 </div>
 
@@ -23470,14 +23762,30 @@ document.querySelectorAll('[data-plan-select]').forEach(function(b){
 });
 selectPlan(CURRENT_PLAN, false);
 
+(function(){
+  const group = document.getElementById('payMethodGroup');
+  if(!group) return;
+  group.addEventListener('click', function(e){
+    const btn = e.target.closest('button[data-pay-method]');
+    if(!btn) return;
+    group.querySelectorAll('button[data-pay-method]').forEach(function(b){
+      b.setAttribute('aria-pressed', b===btn ? 'true' : 'false');
+    });
+  });
+})();
 const payOnlineBtn = document.getElementById('payOnline');
 if(payOnlineBtn) payOnlineBtn.addEventListener('click', async function(){
+  if(!PAY_ONLINE){
+    if(window.toastErr) toastErr('Оплата недоступна', 'Онлайн-эквайринг не подключён. Укажите ключи ЮKassa в настройках сервера.');
+    return;
+  }
   const old = payOnlineBtn.innerHTML;
   payOnlineBtn.disabled = true;
   payOnlineBtn.textContent = 'Создаём платёж…';
   try{
-    const payMethod = 'any';
-    const r = await fetch('/api/pay/create', {method:'POST', credentials:'same-origin',
+    const sel = document.querySelector('#payMethodGroup button[aria-pressed="true"]');
+    const payMethod = (sel && sel.getAttribute('data-pay-method')) || 'sbp';
+    const r = await fetch('/api/pay/order', {method:'POST', credentials:'same-origin',
       headers:{'Content-Type':'application/json'}, body: JSON.stringify(CURRENT_PLAN === 'custom'
         ? {plan: 'custom', days: customParams().days, searches: customParams().searches, method: payMethod}
         : {plan: CURRENT_PLAN, method: payMethod})});
@@ -23491,7 +23799,6 @@ if(payOnlineBtn) payOnlineBtn.addEventListener('click', async function(){
 
 const refreshPaymentStatus = document.getElementById('refreshPaymentStatus');
 if(refreshPaymentStatus){
-  let automaticChecks = 0;
   const checkPayment = async function(){
     const message = document.getElementById('paymentStatusText');
     refreshPaymentStatus.disabled = true;
@@ -23505,12 +23812,16 @@ if(refreshPaymentStatus){
         : d.status === 'canceled' ? 'Платёж отменён. Вы можете выбрать способ оплаты снова.'
         : 'Ожидаем подтверждения оплаты. Если вы только что заплатили, проверьте ещё раз через минуту.';
       if(d.access_applied && !d.is_test) setTimeout(function(){location.href='/tariff'}, 1200);
-      else if(d.status === 'pending' && automaticChecks++ < 10) setTimeout(checkPayment, 3000);
     }catch(e){if(message) message.textContent = e.message || 'Не удалось проверить платёж. Попробуйте позже.';}
     refreshPaymentStatus.disabled = false;
   };
   refreshPaymentStatus.addEventListener('click', checkPayment);
   checkPayment();
+  let paymentChecks = 0;
+  const paymentTimer = setInterval(function(){
+    if(++paymentChecks > 10){clearInterval(paymentTimer);return;}
+    checkPayment();
+  }, 3000);
 }
 
 (function(){
@@ -25765,7 +26076,7 @@ tr:hover{background:var(--bg-2)}
 </style></head>
 <body>
 <div class="container">
-<a href="/admin" class="back"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px" aria-hidden="true"><use href="#i-arrow-left"/></svg>Назад</a>
+<a href="javascript:history.back()" class="back back-link"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg><span>Назад</span></a>
 <h1 style="font-size:22px;margin-bottom:20px">Журнал действий ({{ logs|length }})</h1>
 <div style="overflow-x:auto;max-height:700px;overflow-y:auto">
 <table>
@@ -25806,7 +26117,7 @@ USER_DETAIL_HTML = '''<!DOCTYPE html>
 </style></head>
 <body>
 <div class="container">
-<a href="/admin" style="display:inline-block;margin-bottom:16px;color:var(--fg-2);font-size:13px;text-decoration:none"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:4px" aria-hidden="true"><use href="#i-arrow-left"/></svg>Назад</a>
+<a href="javascript:history.back()" class="back back-link"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg><span>Назад</span></a>
 <h1 style="font-size:22px;margin-bottom:20px">{{ username }}</h1>
 <div class="card">
 <h2>Данные</h2>
@@ -27298,13 +27609,13 @@ def api_fsem_list():
 
 
 def _desktop_release_files():
-    """Собранные установщики по платформам: ключ → путь."""
+    """Небольшой загрузчик Windows; большие сборки хранятся в GitHub Releases."""
     folder = os.path.join(DATA_FOLDER, 'releases', 'desktop')
     version = DESKTOP_RELEASE_VERSION
     return {
-        'windows': os.path.join(folder, f'Pomoshchnik-bibliotekarya-Setup-{version}.exe'),
-        'macos': os.path.join(folder, f'Pomoshchnik-bibliotekarya-{version}.dmg'),
-        'linux': os.path.join(folder, f'Pomoshchnik-bibliotekarya-{version}.AppImage'),
+        'windows': os.path.join(folder, f'Pomoshchnik-bibliotekarya-Online-Setup-{version}.exe'),
+        'macos': '',
+        'linux': '',
     }
 
 
@@ -27392,8 +27703,8 @@ def desktop_page():
     files = _desktop_release_files()
     cards = []
     for key, title, kind, note in (
-            ('windows', 'Windows', 'Установщик .exe',
-             'Windows 10 и 11. Ставится в профиль пользователя, ярлыки в «Пуск» и на рабочем столе.'),
+            ('windows', 'Windows', 'Загрузчик .exe',
+             'Windows 10 и 11. Скачивает полный установщик из GitHub, проверяет файл и запускает установку.'),
             ('macos', 'macOS', 'Образ .dmg',
              'macOS 12 и новее. Перетащите «Помощник библиотекаря» в папку «Программы».'),
             ('linux', 'Linux', 'AppImage',
@@ -27414,21 +27725,28 @@ def desktop_page():
                      f'<div class="dm-size">{meta}</div>{sumline}'
                      f'<div class="dm-actions" style="margin-top:10px">{button}</div></div>')
     this_device = ('<section class="dm-card" id="thisDevice">'
-                   '<h2>Этот компьютер</h2>'
+                   '<h2>Настройки этого компьютера</h2>'
                    '<p>Что разрешено делать с этим компьютером. Решение принимается здесь, '
                    'на устройстве, — и передаётся в аккаунт при следующей связи.</p>'
-                   '<div class="dm-perm" id="thisDevicePerms">'
-                   '<label><input type="checkbox" id="dtStorage"> Синхронизировать библиотеку с сайтом</label>'
-                   '<label><input type="checkbox" id="dtChecks"> Разрешить запускать сверку с сайта на этом компьютере</label>'
+                   '<div class="dm-switchlist" id="thisDevicePerms">'
+                   '<label class="dm-sw"><span class="dm-sw-t"><b>Обмен библиотекой с сайтом</b>'
+                   '<small>Каталог с этого компьютера передаётся в аккаунт и обратно. Выключено — библиотека остаётся только здесь.</small></span>'
+                   '<span class="dm-switch"><input type="checkbox" id="dtStorage"><i></i></span></label>'
+                   '<label class="dm-sw"><span class="dm-sw-t"><b>Сверки, запущенные с сайта</b>'
+                   '<small>Сайт сможет отправить сверку на этот компьютер. Он должен быть включён и в сети.</small></span>'
+                   '<span class="dm-switch"><input type="checkbox" id="dtChecks"><i></i></span></label>'
                    '</div>'
                    '<p class="dm-hint" id="thisDeviceHint"></p>'
                    '<div class="dm-actions" style="margin-top:12px">'
                    '<button type="button" class="dm-run" id="btnDeviceSettings">Открыть настройки приложения</button>'
                    '</div></section>')
-    download_section = ('<section class="dm-card">'
-                        '<h2>Скачать приложение <span class="app-new-badge">NEW</span></h2>'
-                        '<p>Выберите систему. Установщик не требует прав администратора, '
-                        'приложение работает бесплатно и без ограничения сверок.</p>'
+    download_section = ('<section class="dm-card" id="dmDownload">'
+                        '<div class="dm-head-row">'
+                        '<h2 style="margin:0">Приложение <span class="app-new-badge">NEW</span></h2>'
+                        '<button type="button" class="dm-update-btn" id="btnUpdateApp">Обновить приложение</button>'
+                        '</div>'
+                        '<p id="dmUpdateStatus">Актуальная версия <b>' + DESKTOP_RELEASE_VERSION + '</b>. '
+                        'Кнопка проверит вашу систему, скачает установщик и обновит список устройств.</p>'
                         '<div class="dm-choice">__CARDS__</div>'
                         '<div class="dm-actions"><a class="secondary" href="/profile">Аккаунт и доступ</a>'
                         '<a class="secondary" href="/info?ctx=desktop">Инструкции</a>'
@@ -27456,7 +27774,7 @@ def desktop_page():
 .dm h2{font-size:17px;margin:0 0 12px}
 .dm p{color:var(--fg-2);line-height:1.6}
 .dm-card{background:var(--bg-1);border:1px solid var(--line);border-radius:16px;padding:22px 24px;margin:18px 0}
-.dm-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:14px}
+.dm-head-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}.dm-update-btn{display:inline-flex;align-items:center;padding:9px 14px;border-radius:10px;border:0;background:linear-gradient(135deg,var(--accent),var(--accent-2));color:var(--bg-0)!important;font:inherit;font-weight:750;font-size:13px;text-decoration:none;white-space:nowrap;cursor:pointer}.dm-update-btn:disabled{opacity:.6;cursor:default}.dm-update-btn:hover{filter:brightness(1.05);text-decoration:none}.dm-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:14px}
 .dm-actions a{display:inline-flex;align-items:center;justify-content:center;padding:11px 16px;border-radius:10px;background:var(--accent);color:var(--bg-0);font-weight:700;text-decoration:none}
 .dm-actions a.secondary{background:var(--bg-2);color:var(--fg-0);border:1px solid var(--line)}
 .dm-choice{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-top:16px}
@@ -27537,6 +27855,20 @@ def desktop_page():
 .pill.warn{color:#ffb454;border-color:rgba(255,180,84,.45);background:rgba(255,180,84,.1)}
 .pill.me{color:#6bb0ff;border-color:rgba(107,176,255,.45);background:rgba(107,176,255,.1)}
 .acct-empty{padding:16px;border:1px dashed var(--line);border-radius:12px;color:var(--fg-3);font-size:13px}
+.dm-switchlist{display:flex;flex-direction:column;margin-top:6px}
+.dm-sw{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:15px 0;border-top:1px solid var(--line);cursor:pointer}
+.dm-sw:first-child{border-top:0}
+.dm-sw-t b{display:block;font-size:14px;color:var(--fg-0);font-weight:650}
+.dm-sw-t small{display:block;margin-top:3px;font-size:12px;color:var(--fg-3);line-height:1.5}
+.dm-switch{position:relative;flex:none;width:44px;height:26px}
+.dm-switch input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer}
+.dm-switch i{position:absolute;inset:0;border-radius:99px;background:var(--bg-0);border:1px solid var(--line-strong);transition:background .18s,border-color .18s;pointer-events:none}
+.dm-switch i::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:var(--fg-3);transition:transform .18s,background .18s}
+.dm-switch input:checked+i{background:var(--accent);border-color:var(--accent)}
+.dm-switch input:checked+i::after{transform:translateX(18px);background:var(--bg-0)}
+.dm-switch input:focus-visible+i{box-shadow:0 0 0 3px rgba(var(--accent-rgb),.28)}
+.dm-switch input:disabled{cursor:default}
+.dm-switch input:disabled+i{opacity:.55}
 </style></head><body class="has-sidebar">''' + _sidebar_html('desktop') + '''
 <main class="dm">
 <h1>__PAGE_TITLE__</h1>
@@ -27548,7 +27880,7 @@ __THIS_DEVICE__
 
 <section class="dm-card">
 <div class="dm-head"><h2>__DEV_TITLE__<span class="dm-count" id="devCount"></span></h2>
-<button class="dm-mini" type="button" id="devRefresh">Обновить</button></div>
+<button class="dm-mini" type="button" id="devRefresh">Обновить список</button></div>
 <p id="devSub">__DEV_SUB__</p>
 <div id="devices" class="acct-list"><div class="acct-empty">Загружаем…</div></div>
 <p class="dm-hint" id="deviceHint"></p>
@@ -27790,12 +28122,15 @@ async function refreshSessions(){
   async function save(){
     const value = {storage: st.checked, checks: ck.checked};
     st.disabled = ck.disabled = true;
+    hintEl.textContent = 'Сохраняем…';
     try{
       await api.set(value);
-      hintEl.textContent = '';
+      hintEl.textContent = 'Сохранено';
+      setTimeout(function(){ if(hintEl.textContent === 'Сохранено') hintEl.textContent = ''; }, 2500);
       if(window.toastOk) toastOk('Настройки сохранены', 'Доступ этого компьютера обновлён');
     }catch(e){
       try{ show(await api.get()); }catch(_){}
+      hintEl.textContent = 'Не удалось сохранить';
       if(window.toastErr) toastErr('Не удалось сохранить', 'Проверьте связь с приложением и попробуйте снова');
     }finally{ st.disabled = ck.disabled = false; }
   }
@@ -27855,9 +28190,93 @@ async function initDesktopPrefs(){
     renderDesktopPrefs();
   }catch(e){status.textContent='Не удалось загрузить настройки: '+e.message}
 }
+
+async function detectPlatform(){
+  try{
+    if(bridge && bridge.platform){
+      const p=String(bridge.platform).toLowerCase();
+      if(p.includes('win')) return 'windows';
+      if(p.includes('darwin')||p.includes('mac')) return 'macos';
+      if(p.includes('linux')) return 'linux';
+    }
+  }catch(e){}
+  const ua=(navigator.userAgent||'').toLowerCase();
+  const plat=(navigator.platform||'').toLowerCase();
+  if(ua.includes('windows')||plat.includes('win')) return 'windows';
+  if(ua.includes('mac')||plat.includes('mac')) return 'macos';
+  return 'linux';
+}
+async function updateApplication(){
+  const btn=document.getElementById('btnUpdateApp');
+  const status=document.getElementById('dmUpdateStatus');
+  if(!btn) return;
+  const old=btn.textContent;
+  btn.disabled=true;
+  btn.textContent='Проверяем…';
+  if(status) status.innerHTML='Проверяем актуальную версию для вашей системы…';
+  try{
+    const platform=await detectPlatform();
+    if(bridge && typeof bridge.checkForUpdates==='function'){
+      try{
+        const r=await bridge.checkForUpdates();
+        if(r && r.ok!==false){
+          if(status) status.innerHTML='Приложение проверяет обновление… Если доступна новая версия, установщик откроется сам.';
+          if(window.toastOk) toastOk('Проверка обновления','Смотрите уведомление приложения');
+          await refreshDevices();
+          return;
+        }
+      }catch(e){}
+    }
+    if(bridge && typeof bridge.openDownload==='function'){
+      try{
+        await bridge.openDownload(platform);
+        if(status) status.innerHTML='Открыта загрузка в приложении.';
+        await refreshDevices();
+        return;
+      }catch(e){}
+    }
+    const info=await apiGet('/api/desktop/version?platform='+encodeURIComponent(platform));
+    const ver=info.desktop_version||LATEST||'';
+    if(!info.desktop_download_ready || !info.download_url){
+      if(status) status.innerHTML='Версия <b>'+ver+'</b> для '+platform+' ещё не выложена на сервер. Положите сборку в releases/desktop.';
+      if(window.toastErr) toastErr('Сборка не готова','Для '+platform+' установщик пока недоступен');
+      await refreshDevices();
+      return;
+    }
+    if(status) status.innerHTML='Скачиваем установщик <b>'+ver+'</b> ('+platform+(info.size?' · '+info.size:'')+'). Установите поверх текущей версии — данные сохранятся.';
+    const a=document.createElement('a');
+    a.href=info.download_url;
+    a.rel='noopener';
+    a.style.display='none';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function(){ try{ a.remove(); }catch(e){} }, 1000);
+    if(window.toastOk) toastOk('Загрузка началась','Установите '+ver+' поверх текущей версии');
+    await refreshDevices();
+    if(typeof refreshSessions==='function') await refreshSessions();
+  }catch(e){
+    if(status) status.textContent='Не удалось проверить обновление: '+(e.message||'ошибка сети');
+    if(window.toastErr) toastErr('Не удалось обновить', e.message||'Проверьте интернет');
+  }finally{
+    btn.disabled=false;
+    btn.textContent=old||'Обновить приложение';
+  }
+}
+(function(){
+  const btn=document.getElementById('btnUpdateApp');
+  if(btn) btn.addEventListener('click', function(){ updateApplication(); });
+  const listBtn=document.getElementById('devRefresh');
+  if(listBtn){
+    listBtn.addEventListener('click', function(){
+      refreshDevices();
+      if(window.toastOk) toastOk('Список обновлён','Устройства перезагружены');
+    });
+  }
+})();
 refreshDevices();refreshSessions();initDesktopPrefs();
 setInterval(refreshDevices,10000);setInterval(refreshSessions,30000);
 </script></body></html>''')
+
     if _is_desktop_app():
         # В приложении нет смысла предлагать установщик и нет браузерных сеансов —
         # здесь только управление доступом к аккаунту по каждому устройству.
@@ -27955,8 +28374,8 @@ def desktop_download_page():
     files = _desktop_release_files()
     cards = []
     for key, title, kind, note in (
-            ('windows', 'Windows', 'Установщик .exe',
-             'Windows 10 и 11. Ставится в профиль пользователя, ярлыки в «Пуск» и на рабочем столе.'),
+            ('windows', 'Windows', 'Загрузчик .exe',
+             'Windows 10 и 11. Скачивает полный установщик из GitHub, проверяет файл и запускает установку.'),
             ('macos', 'macOS', 'Образ .dmg',
              'macOS 12 и новее. Перетащите «Помощник библиотекаря» в папку «Программы».'),
             ('linux', 'Linux', 'AppImage',
@@ -28170,8 +28589,43 @@ def theme_logo_file(theme):
     return send_file(os.path.join(LOGO_FOLDER, 'themes', theme + '.png'), mimetype='image/png')
 
 
+
+@app.route('/theme-favicon/<browser_theme>/<theme>/<int:size>.png')
+def theme_favicon_file(browser_theme, theme, size):
+    if browser_theme not in ('browser-light', 'browser-dark') or theme not in ('green', 'dark', 'light') or size not in (32, 180):
+        return '', 404
+    filename = theme + ('' if size == 32 else '-180') + '.png'
+    return send_file(os.path.join(LOGO_FOLDER, 'themes', browser_theme, filename), mimetype='image/png')
+
+
+@app.route('/seo-verify/google')
+def seo_verify_google_redirect():
+    """Подсказка: файл подтверждения Google должен лежать в корне как /googleXXXX.html."""
+    if GOOGLE_HTML_VERIFY_NAME:
+        return redirect('/' + GOOGLE_HTML_VERIFY_NAME.lstrip('/'))
+    return Response('Задайте GOOGLE_HTML_VERIFY_NAME в .env', mimetype='text/plain'), 404
+
+
+def _register_seo_verify_file_routes(app_obj):
+    """Регистрирует /google….html и yandex_….html только если заданы в .env."""
+    gname = (GOOGLE_HTML_VERIFY_NAME or '').strip().lstrip('/')
+    if gname and '/' not in gname and gname.endswith('.html'):
+        def _google_file():
+            body = GOOGLE_HTML_VERIFY_BODY or (
+                'google-site-verification: ' + (GOOGLE_SITE_VERIFICATION or '')
+            )
+            return Response(body, mimetype='text/html')
+        app_obj.add_url_rule('/' + gname, 'google_html_verify', _google_file, methods=['GET'])
+    yname = (YANDEX_HTML_VERIFY_NAME or '').strip().lstrip('/')
+    if yname and '/' not in yname and yname.endswith('.html'):
+        def _yandex_file():
+            return Response(YANDEX_HTML_VERIFY_BODY or '', mimetype='text/html')
+        app_obj.add_url_rule('/' + yname, 'yandex_html_verify', _yandex_file, methods=['GET'])
+
+
 @app.route('/robots.txt')
 def robots_txt():
+
     txt = """User-agent: *
 Allow: /
 Allow: /seo
@@ -28185,6 +28639,7 @@ Allow: /faq
 Allow: /privacy
 Allow: /demo
 Allow: /support
+Allow: /desktop/download
 Disallow: /admin
 Disallow: /api/
 Disallow: /profile
@@ -28228,6 +28683,7 @@ def sitemap_xml():
         ('https://sverka-fsem.ru/privacy', '0.3', 'yearly'),
         ('https://sverka-fsem.ru/support', '0.5', 'yearly'),
         ('https://sverka-fsem.ru/demo', '0.7', 'monthly'),
+        ('https://sverka-fsem.ru/desktop/download', '0.85', 'weekly'),
     ]
     seen = {u[0] for u in urls}
     for slug in SEO_LANDING_PAGES:
@@ -28687,11 +29143,11 @@ def tariff_page():
     payments = _get_user_payments(user)
     return_order_id = (request.args.get('order_id') or '')[:80] if paid_return else ''
     if return_order_id:
-        candidate = payments_core.get_order(return_order_id)
+        candidate = payments_core.get_order(return_order_id) if payments_core else None
         recent_online_order = candidate if candidate and candidate.get('user') == user else None
     else:
         recent_online_order = next((o for o in payments_core.list_orders(user=user, limit=20)
-                                    if o.get('provider_payment_id') or o.get('invoice_id')), None)
+                                    if o.get('provider_payment_id') or o.get('invoice_id')), None) if payments_core else None
     active_payment = _active_payment_for(user)
     s = load_settings()
     approved = ud.get('approved', False)
@@ -28701,11 +29157,6 @@ def tariff_page():
     paid = any(p.get('status') == 'paid' and p.get('type') == 'registration' for p in payments) and not approved
     access_until = (ud.get('access_until') or '')[:10] or '—'
     plans_data = plans_view()
-    if PAYMENT_TEST_TARIFF_ENABLED:
-        plans_data['test'] = {'name': 'Проверка оплаты', 'price': 1, 'price_str': '1',
-                              'base_price': 1, 'days': 0, 'searches': 0,
-                              'term': 'Тестовый платёж', 'features': 'Проверка ЮKassa без покупки доступа',
-                              'discount_percent': 0, 'tag': ''}
     rates_data = custom_rates()
     default_plan_id = 'base'
     if active_payment:
@@ -28777,7 +29228,7 @@ def _apply_paid_order(order):
     """Начисляет доступ по оплаченному заказу. Повторный вызов ничего не ломает."""
     user = order.get('user')
     kind = order.get('kind')
-    if kind == 'test' and PAYMENT_TEST_TARIFF_ENABLED:
+    if kind == 'test':
         payments_core.update_order(order['id'], applied_at=order.get('applied_at') or datetime.now().isoformat())
         return True
     if not user or kind not in ('registration', 'renewal'):
@@ -28895,10 +29346,7 @@ def api_pay_create():
         return jsonify({'success': False, 'error': 'Недопустимый способ оплаты'}), 400
     plan_id = (data.get('plan') or '').strip()
     plan = current_plans().get(plan_id) if plan_id else None
-    if plan_id == 'test' and PAYMENT_TEST_TARIFF_ENABLED:
-        ctx = {'kind': 'test', 'days': 0, 'searches': 0, 'price': 1.0,
-               'description': 'Проверка оплаты ЮKassa — без предоставления доступа'}
-    elif plan:
+    if plan:
         # Оплата по выбранному тарифу: цена и объём — только из PLANS
         ud = load_users().get(user, {})
         ctx = {
@@ -28943,17 +29391,20 @@ def api_pay_create():
                                 'order_id': order['id'],
                                 'redirect_url': url_for('tariff_page') + '?paid=1&order_id=' + order['id']})
             if order.get('status') == 'canceled':
-                order = payments_core.create_order(
-                    user, ctx['kind'], ctx['days'], ctx['searches'], ctx['price'],
-                    email=ud.get('email') or '', description=ctx['description'],
-                    extra={'request_id': ctx.get('request_id') or '', 'payment_method': method})
-        url = order.get('confirmation_url') or ''
-        if not url:
-            url = payments_core.start_invoice(order) if method == 'invoice' else payments_core.start_payment(order)
+                # Старый платёж отменён — сбрасываем ссылку и создаём заново
+                order = payments_core.update_order(
+                    order['id'], provider_payment_id='', invoice_id='',
+                    confirmation_url='', payment_method=method, status='pending')
+        # Всегда получаем актуальную ссылку под выбранный способ (СБП/карта/счёт).
+        # Не отдаём stale confirmation_url от предыдущей попытки.
+        if method == 'invoice':
+            url = payments_core.start_invoice(order)
+        else:
+            # если способ сменился — create_order уже обнулил provider_payment_id
+            url = payments_core.start_payment(order)
         if not url:
             return jsonify({'success': False, 'error': 'Платёжная система не вернула ссылку'}), 502
-        if ctx['kind'] != 'test':
-            _mark_renew_started(user)
+        _mark_renew_started(user)
         if method == 'invoice' and ud.get('email') and not order.get('invoice_notified_at'):
             safe_url = html_escape(url, quote=True)
             safe_desc = html_escape(ctx['description'])
@@ -28968,7 +29419,10 @@ def api_pay_create():
         return jsonify({'success': True, 'order_id': order['id'], 'redirect_url': url})
     except Exception as e:
         log_error(f"[PAY_CREATE] {e}")
-        return jsonify({'success': False, 'error': 'Не удалось создать платёж'}), 502
+        message = ('Не удалось открыть СБП. Проверьте, подключён ли этот способ в магазине ЮKassa; '
+                   'в тестовом магазине он может быть недоступен.' if method == 'sbp' else
+                   'Не удалось создать платёж в ЮKassa. Проверьте настройки магазина.')
+        return jsonify({'success': False, 'error': message}), 502
 
 
 @app.route('/api/pay/status')
@@ -29024,6 +29478,11 @@ def pay_return():
     order_id = (request.args.get('order_id') or '')[:80]
     return redirect(url_for('tariff_page', paid=1, order_id=order_id))
 
+
+@app.route('/api/pay/order', methods=['POST'])
+def api_pay_order():
+    """Совместимый адрес для кнопок web123; единый платёжный путь."""
+    return api_pay_create()
 
 @app.route('/notifications')
 def notifications_page():
@@ -29463,61 +29922,140 @@ def app_page():
 
 
 def _with_work_place(page, kind, path):
-    """Компактный выбор места на рабочей странице браузера."""
+    """Кнопка справа сверху и выдвижная панель: где хранить библиотеку / где сверять."""
     if _is_desktop_app():
         return page
-    anchor = '<div class="cl-wrap">' if path == '/app/cloud' else '<div class="container">'
-    if anchor not in page:
-        return page
-    label = 'Где хранить библиотеку' if kind == 'data' else 'Где сверять'
-    note = ('Библиотека сайта и приложения хранится отдельно, пока не включён обмен.'
-            if kind == 'data' else 'В приложении файл выбирается уже на вашем компьютере.')
-    bar = '''<style>
-.wp{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 16px;padding:10px 12px;border:1px solid var(--line);border-radius:11px;background:var(--bg-1);font-size:12px;color:var(--fg-2)}
-.wp-label{font-weight:700;color:var(--fg-1);margin-right:3px}.wp-choices{display:flex;gap:3px;padding:3px;border:1px solid var(--line);border-radius:9px;background:var(--bg-0)}
-.wp-choices button,.wp-save{font:inherit;font-weight:650;cursor:pointer;border:0;border-radius:7px;padding:7px 10px;background:transparent;color:var(--fg-2)}
-.wp-choices button[aria-pressed="true"]{background:var(--bg-2);color:var(--accent)}.wp-save{border:1px solid var(--line);color:var(--fg-1)}
-.wp-open{color:var(--accent);font-weight:700;text-decoration:none}.wp-note{width:100%;font-size:11px;color:var(--fg-3)}
-.wp-device{min-width:190px;max-width:100%;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg-0);color:var(--fg-1);font:inherit;appearance:none}
-@media(max-width:600px){.wp{align-items:flex-start}.wp-note{line-height:1.4}}
-</style><div class="wp" id="workPlace"><span class="wp-label">__LABEL__</span>
-<span class="wp-choices" role="group" aria-label="__LABEL__"><button type="button" data-place="service" aria-pressed="true">Сайт</button><button type="button" data-place="app" aria-pressed="false">Приложение</button></span>
-__DEVICE_SELECT__
-<a class="wp-open" id="workPlaceOpen" href="__APP_LINK__" hidden>Открыть приложение →</a>
-<button type="button" class="wp-save" id="workPlaceSave" hidden>Сделать по умолчанию</button>
-<span class="wp-note" id="workPlaceNote">__NOTE__</span></div>'''
-    device_select = ('<select class="wp-device" id="workPlaceDevice" aria-label="Компьютер для сверки" hidden><option value="">Выберите компьютер</option></select>'
-                     if kind == 'data' else '')
-    bar = (bar.replace('__LABEL__', label).replace('__NOTE__', note)
-           .replace('__DEVICE_SELECT__', device_select)
-           .replace('__APP_LINK__', 'fsem://open/local' + path))
-    script = '''<script>(function(){
-const box=document.getElementById('workPlace');if(!box)return;
-const key=__KIND__,buttons=box.querySelectorAll('[data-place]');
-const open=document.getElementById('workPlaceOpen'),save=document.getElementById('workPlaceSave'),note=document.getElementById('workPlaceNote'),device=document.getElementById('workPlaceDevice');
-let chosen='service',stored='service';
-function paint(){buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.place===chosen)));
-  window.__workPlaceChoice=chosen;window.__workPlaceDeviceId=device?device.value:'';
-  open.hidden=chosen!=='app';if(device)device.hidden=chosen!=='app';save.hidden=chosen===stored&&(!device||device.value===device.dataset.saved);
-  note.hidden=chosen!=='app';note.textContent=chosen==='app'?'__APP_NOTE__':'';}
-buttons.forEach(b=>b.addEventListener('click',()=>{chosen=b.dataset.place;paint()}));
-if(device)device.addEventListener('change',paint);
-fetch('/api/desktop/preferences').then(r=>r.ok?r.json():null).then(async p=>{if(p){
-  stored=p[key]==='app'?'app':'service';chosen=stored;
-  if(device){
-    const r=await fetch('/api/desktop/devices');const list=r.ok?await r.json():[];
-    list.forEach(d=>{const o=document.createElement('option');o.value=d.id;o.textContent=d.name+(d.online?' · в сети':' · не в сети');device.append(o)});
-    device.value=p.device_id||'';device.dataset.saved=device.value;
-  }paint()}}).catch(()=>{});
-save.addEventListener('click',async()=>{save.disabled=true;try{
-  const payload={[key]:chosen};if(device)payload.device_id=device.value;
-  const r=await fetch('/api/desktop/preferences',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-  const d=await r.json();if(!r.ok)throw Error(d.error||'Не удалось сохранить');stored=chosen;if(device)device.dataset.saved=device.value;paint();
-  if(window.toastOk)toastOk('Место по умолчанию сохранено',chosen==='app'?'Приложение':'Сайт');
-}catch(e){if(window.toastErr)toastErr('Не удалось сохранить',e.message)}finally{save.disabled=false}});
-})();</script>'''
-    script = script.replace('__KIND__', json.dumps(kind)).replace('__APP_NOTE__', note)
-    return page.replace(anchor, anchor + bar, 1).replace('</body>', script + '</body>', 1)
+    is_data = (kind == 'data')
+    title = 'Где хранить библиотеку' if is_data else 'Где выполнять сверку'
+    prefix = 'Хранение' if is_data else 'Сверка'
+    select_label = 'Библиотека' if is_data else 'Сверка'
+    lead = ('Библиотеки сайта и приложения хранятся отдельно, пока не включён обмен. '
+            'Выберите, с какой из них работать на этой странице.'
+            if is_data else
+            'На сайте сверка идёт на сервере. В приложении файл выбирается уже на вашем компьютере.')
+    css = r"""<style>
+.wp-btn{position:fixed;top:12px;right:16px;z-index:2147483100;display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg-1);color:var(--fg-1);font:inherit;font-size:12.5px;font-weight:650;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.2);max-width:60vw}
+.wp-btn:hover,.wp-btn[aria-expanded="true"]{border-color:var(--accent);color:var(--accent)}
+.wp-btn svg{flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.wp-btn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wp-back{position:fixed;inset:0;z-index:2147483190;background:rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .18s}
+.wp-back.on{opacity:1;pointer-events:auto}
+.wp-panel{position:fixed;top:0;right:0;bottom:0;width:360px;max-width:92vw;z-index:2147483200;display:flex;flex-direction:column;background:var(--bg-1);border-left:1px solid var(--line);box-shadow:-20px 0 50px rgba(0,0,0,.35);transform:translateX(105%);transition:transform .22s ease;visibility:hidden;font-size:13px;color:var(--fg-0)}
+.wp-panel.on{transform:none;visibility:visible}
+.wp-head{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--line)}
+.wp-head b{font-size:15px}
+.wp-x{border:0;background:transparent;color:var(--fg-2);font-size:24px;line-height:1;cursor:pointer}
+.wp-x:hover{color:var(--fg-0)}
+.wp-body{flex:1;overflow:auto;padding:16px}
+.wp-lead{margin:0 0 16px;color:var(--fg-2);line-height:1.55}
+.wp-lab{display:block;margin:0 0 6px;font-size:11px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:var(--fg-3)}
+.wp-select{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line-strong);background:var(--bg-0);color:var(--fg-0);font:inherit;font-size:14px}
+.wp-select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(var(--accent-rgb),.18)}
+.wp-hint{margin:10px 0 0;min-height:18px;font-size:12px;line-height:1.5;color:var(--fg-3)}
+.wp-save{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:14px;padding:12px;border:1px solid rgba(var(--accent-rgb),.4);background:rgba(var(--accent-rgb),.08);border-radius:10px}
+.wp-save[hidden]{display:none}
+.wp-save span{flex:1;min-width:140px;font-size:12px;color:var(--fg-1);line-height:1.45}
+.wp-save button{border:0;border-radius:8px;padding:9px 12px;background:var(--accent);color:#fff;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer}
+.wp-save button:disabled{opacity:.6;cursor:default}
+.wp-foot{padding:12px 16px;border-top:1px solid var(--line);font-size:12px}
+.wp-foot a{color:var(--fg-2);text-decoration:none}
+.wp-foot a:hover{color:var(--accent)}
+@media(max-width:700px){.wp-btn{top:10px;right:10px;padding:8px}.wp-btn span{display:none}}
+</style>"""
+    html = r"""<button type="button" class="wp-btn" id="wpBtn" aria-haspopup="dialog" aria-controls="wpPanel" aria-expanded="false" title="__TITLE__"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg><span id="wpBtnLabel">__PREFIX__: Сайт</span></button>
+<div class="wp-back" id="wpBack"></div>
+<aside class="wp-panel" id="wpPanel" role="dialog" aria-modal="true" aria-labelledby="wpTitle" aria-hidden="true">
+  <div class="wp-head"><b id="wpTitle">__TITLE__</b><button type="button" class="wp-x" id="wpClose" aria-label="Закрыть">&times;</button></div>
+  <div class="wp-body">
+    <p class="wp-lead">__LEAD__</p>
+    <label class="wp-lab" for="wpSelect">__SELECT_LABEL__</label>
+    <select class="wp-select" id="wpSelect"><option value="service">Сайт</option></select>
+    <p class="wp-hint" id="wpHint" aria-live="polite"></p>
+    <div class="wp-save" id="wpSaveRow" hidden><span>Выбрано только для этой страницы.</span><button type="button" id="wpSave">Сделать основным</button></div>
+  </div>
+  <div class="wp-foot"><a href="/desktop">Приложение и устройства &rarr;</a></div>
+</aside>"""
+    html = (html.replace('__TITLE__', title).replace('__PREFIX__', prefix)
+            .replace('__LEAD__', lead).replace('__SELECT_LABEL__', select_label))
+    script = r"""<script>(function(){
+var KEY=__KIND__;
+var btn=document.getElementById('wpBtn'),panel=document.getElementById('wpPanel'),back=document.getElementById('wpBack');
+if(!btn||!panel)return;
+var sel=document.getElementById('wpSelect'),hint=document.getElementById('wpHint'),
+    saveRow=document.getElementById('wpSaveRow'),saveBtn=document.getElementById('wpSave'),
+    label=document.getElementById('wpBtnLabel');
+var IS_DATA=(KEY==='data'),PREFIX=__PREFIX__;
+var devices=[],savedKind='service',savedDevice='';
+
+function opt(value,text,extra){var o=document.createElement('option');o.value=value;o.textContent=text;if(extra)o.dataset.k=extra;return o}
+function buildOptions(keep){
+  sel.innerHTML='';
+  sel.appendChild(opt('service',IS_DATA?'Сайт (в аккаунте)':'Сайт (на сервере)'));
+  if(IS_DATA){
+    devices.forEach(function(d){sel.appendChild(opt(d.id,'Приложение · '+d.name+(d.online?' · в сети':' · не в сети')))});
+    if(!devices.length){var n=opt('__none','Приложение не подключено');n.disabled=true;sel.appendChild(n)}
+    if(savedKind==='app'&&!devices.some(function(d){return d.id===savedDevice})){sel.insertBefore(opt('','Выберите компьютер'),sel.children[1]||null)}
+  }else{
+    sel.appendChild(opt('app','Приложение на компьютере'));
+  }
+  if(keep!==undefined)sel.value=keep;
+}
+function savedValue(){
+  if(savedKind!=='app')return 'service';
+  if(!IS_DATA)return 'app';
+  return devices.some(function(d){return d.id===savedDevice})?savedDevice:'';
+}
+function paint(){
+  var v=sel.value;
+  window.__workPlaceChoice=(v==='service')?'service':'app';
+  window.__workPlaceDeviceId=(v==='service'||v==='app')?'':v;
+  var o=sel.options[sel.selectedIndex];
+  var short=v==='service'?'Сайт':(v==='app'?'Приложение':(v===''?'выберите ПК':(devices.filter(function(d){return d.id===v})[0]||{name:'Приложение'}).name));
+  label.textContent=PREFIX+': '+short;
+  var dev=devices.filter(function(d){return d.id===v})[0];
+  hint.textContent=v==='service'?'':(v==='app'?'Файл вы выберете в приложении на своём компьютере.':
+    (v===''?'Выберите, на каком компьютере лежит библиотека.':(dev&&dev.online?'Компьютер в сети — задание уйдёт сразу.':'Компьютер сейчас не в сети — задание дождётся его запуска.')));
+  saveRow.hidden=(v===savedValue())||v==='__none';
+}
+sel.addEventListener('change',paint);
+
+function open(){panel.classList.add('on');back.classList.add('on');panel.setAttribute('aria-hidden','false');btn.setAttribute('aria-expanded','true');setTimeout(function(){sel.focus()},120)}
+function close(){panel.classList.remove('on');back.classList.remove('on');panel.setAttribute('aria-hidden','true');btn.setAttribute('aria-expanded','false');btn.focus()}
+btn.addEventListener('click',function(){panel.classList.contains('on')?close():open()});
+back.addEventListener('click',close);
+document.getElementById('wpClose').addEventListener('click',close);
+document.addEventListener('keydown',function(e){if(e.key==='Escape'&&panel.classList.contains('on'))close()});
+
+saveBtn.addEventListener('click',async function(){
+  var v=sel.value,payload={};
+  if(IS_DATA){payload.data=(v==='service')?'service':'app';if(v!=='service'&&v!=='')payload.device_id=v}
+  else{payload.checks=(v==='service')?'service':'app'}
+  saveBtn.disabled=true;
+  try{
+    var r=await fetch('/api/desktop/preferences',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    var d=await r.json().catch(function(){return {}});
+    if(!r.ok)throw new Error(d.error||'Не удалось сохранить');
+    savedKind=payload[KEY];if(payload.device_id!==undefined)savedDevice=payload.device_id;
+    paint();
+    if(window.toastOk)toastOk('Основное место сохранено',label.textContent);
+  }catch(e){if(window.toastErr)toastErr('Не удалось сохранить',e.message)}
+  finally{saveBtn.disabled=false}
+});
+
+buildOptions();paint();
+Promise.all([
+  fetch('/api/desktop/preferences',{credentials:'same-origin'}).then(function(r){return r.ok?r.json():null}).catch(function(){return null}),
+  IS_DATA?fetch('/api/desktop/devices',{credentials:'same-origin'}).then(function(r){return r.ok?r.json():[]}).catch(function(){return []}):Promise.resolve([])
+]).then(function(res){
+  var p=res[0]||{};devices=Array.isArray(res[1])?res[1]:[];
+  savedKind=p[KEY]==='app'?'app':'service';savedDevice=p.device_id||'';
+  buildOptions(savedValue());paint();
+});
+})();</script>"""
+    script = script.replace('__KIND__', json.dumps(kind)).replace('__PREFIX__', json.dumps(prefix))
+    # В шаблоне есть '</body>' внутри <style> — вставляем в конец документа, а не туда
+    tail = page.rfind('</body>')
+    return (page[:tail] + css + html + script + page[tail:]) if tail >= 0 else (page + css + html + script)
 
 
 @app.route('/app/file')
@@ -30857,7 +31395,7 @@ h1{font-size:22px;margin-bottom:16px}
 </style></head>
 <body>
 <div class="container">
-<a href="/admin" class="back"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px" aria-hidden="true"><use href="#i-arrow-left"/></svg>Назад в админку</a>
+<a href="javascript:history.back()" class="back back-link"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg><span>Назад</span></a>
 <h1>Обращения в поддержку (''' + str(len(items)) + ''')</h1>
 {{ items_html|safe }}
 </div>''' + FOOTER + '''</body></html>'''
@@ -31257,7 +31795,7 @@ FAQ_ITEM_HTML = '''<html><head>''' + COMMON_HEAD + '''<title>__TITLE__ — FAQ</
 <body>
 <div class="fq-wrap">
 <div class="fq-crumbs"><a href="/">Главная</a> / <a href="/faq">Вопросы и ответы</a> / __CAT__</div>
-<a class="fq-back" href="/faq"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="19 12 5 12"/><polyline points="12 19 5 12 12 5"/></svg>Все вопросы</a>
+<a href="javascript:history.back()" class="back back-link"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg><span>Назад</span></a>
 <div class="fq-card">
 <span class="fq-cat">__CAT__</span>
 <h1>__TITLE__</h1>
@@ -34102,92 +34640,480 @@ def _valid_invoice_inn(value):
     return first == digits[10] and second == digits[11]
 
 
+
+INVOICE_PAGE_HTML = r'''<!DOCTYPE html>
+<html lang="ru"><head>''' + COMMON_HEAD + r'''<title>Счёт на оплату — {{ brand }}</title>
+<meta name="robots" content="noindex, nofollow">
+<style>
+.ip{max-width:680px;margin:0 auto;padding:22px 18px 80px}
+.ip-back{display:inline-flex;align-items:center;gap:6px;color:var(--fg-2);font-size:13px;text-decoration:none;margin:0 0 14px}
+.ip-back:hover{color:var(--accent)}
+.ip h1{font-size:26px;font-weight:800;letter-spacing:-.02em;color:var(--fg-0);margin:0 0 6px}
+.ip-lead{font-size:13.5px;line-height:1.6;color:var(--fg-2);margin:0 0 18px}
+.ip-card.inv-card{max-width:none;box-shadow:none;padding:22px}
+.ip-sum{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 16px;margin:0 0 16px;border:1px solid rgba(var(--accent-rgb),.35);background:rgba(var(--accent-rgb),.07);border-radius:12px}
+.ip-sum b{display:block;font-size:14px;color:var(--fg-0)}
+.ip-sum span{display:block;font-size:12px;color:var(--fg-2);margin-top:2px}
+.ip-price{font-size:22px;font-weight:800;color:var(--accent);white-space:nowrap}
+.ip-pay{display:none;margin:0 0 16px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--bg-0)}
+.ip-pay.show{display:block}
+.ip-pay p{margin:0 0 10px;font-size:13px;line-height:1.55;color:var(--fg-1)}
+.ip-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:11px 18px;border-radius:10px;border:0;background:linear-gradient(135deg,var(--accent),var(--accent-2));color:#fff;font:inherit;font-size:13px;font-weight:700;cursor:pointer;text-decoration:none}
+.ip-btn:disabled{opacity:.6;cursor:default}
+.ip-btn.ghost{background:transparent;border:1px solid var(--line-strong);color:var(--fg-1)}
+.ip-payer{display:grid;grid-template-columns:1fr 1fr;gap:5px;padding:4px;background:var(--bg-0);border:1px solid var(--line);border-radius:10px;margin:0 0 14px}
+.ip-payer button{border:1px solid transparent;background:transparent;border-radius:8px;padding:10px 6px;font:inherit;font-size:13px;color:var(--fg-2);cursor:pointer}
+.ip-payer button.on{background:var(--bg-2);color:var(--accent);font-weight:700;border-color:rgba(var(--accent-rgb),.35)}
+.ip-count{float:right;font-weight:500;letter-spacing:0;text-transform:none;color:var(--fg-3)}
+.ip-count.ok{color:#51cf66}
+.ip-card .inv-row.one{grid-template-columns:1fr}
+.ip-done{display:none;text-align:center;padding:10px 4px}
+.ip-done.show{display:block}
+.ip-done h2{font-size:20px;margin:0 0 8px;color:var(--fg-0)}
+.ip-done p{font-size:13.5px;line-height:1.6;color:var(--fg-2);margin:0 0 14px}
+.ip-done-actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+</style></head>
+<body>
+<div class="ip">
+  <a href="javascript:history.back()" class="back back-link"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg><span>Назад</span></a>
+  <h1>Счёт на оплату</h1>
+  <p class="ip-lead">Заполните данные — выставим счёт и пришлём на e-mail. Доступ включается после поступления оплаты. Физическое лицо может не ждать счёта и оплатить сразу на странице оплаты.</p>
+
+  <div class="inv-card ip-card">
+    <div id="ipFormWrap">
+      <div class="ip-sum">
+        <div><b id="ipSumName">—</b><span id="ipSumTerm">—</span></div>
+        <div class="ip-price"><span id="ipSumPrice">0</span> ₽</div>
+      </div>
+
+      <div class="ip-pay" id="ipPay">
+        <p id="ipPayText"></p>
+        <button type="button" class="ip-btn" id="ipPayBtn">Оплатить онлайн</button>
+      </div>
+
+      <form id="ipForm" novalidate>
+        <label>Тариф
+          <select id="ipPlan">
+            {% for pid, p in plans.items() %}<option value="{{ pid }}" data-name="{{ p.name }}" data-price="{{ p.price }}" data-days="{{ p.days }}" data-searches="{{ p.searches }}"{% if pid == plan %} selected{% endif %}>{{ p.name }} — {{ p.price_str }} ₽ · {{ p.days }} дн. · {{ p.searches }} сверок</option>{% endfor %}
+            {% if plan == 'custom' %}<option value="custom" data-name="Свой тариф" data-price="{{ custom_price }}" data-days="{{ custom.days }}" data-searches="{{ custom.searches }}" selected>Свой тариф — {{ custom_price_str }} ₽ · {{ custom.days }} дн. · {{ custom.searches }} сверок</option>{% endif %}
+          </select>
+        </label>
+
+        <div class="ip-payer" role="group" aria-label="Кто платит">
+          <button type="button" data-payer="org">Организация / ИП</button>
+          <button type="button" data-payer="person">Физическое лицо</button>
+        </div>
+
+        <label><span id="ipOrgLabel">Организация или ИП</span>
+          <input type="text" id="ipOrg" maxlength="200" autocomplete="organization" required>
+          <span class="inv-hint" id="ipOrgHint"></span>
+        </label>
+
+        <div class="inv-row" id="ipRow">
+          <label id="ipInnWrap"><span>ИНН <span class="ip-count" id="ipInnCount">0 / 12</span></span>
+            <input type="text" id="ipInn" inputmode="numeric" pattern="[0-9]*" maxlength="12" autocomplete="off" placeholder="10 или 12 цифр" required>
+            <span class="inv-hint">Только цифры: 10 у организации, 12 у ИП. Без ИНН счёт не выставить.</span>
+          </label>
+          <label>Телефон
+            <input type="tel" id="ipPhone" maxlength="30" autocomplete="tel" placeholder="+7 900 000-00-00" required>
+            <span class="inv-hint">Для связи по заявке.</span>
+          </label>
+        </div>
+
+        <label>E-mail для счёта
+          <div class="inv-mail">
+            <input type="text" id="ipMailName" placeholder="buh" maxlength="64" autocomplete="off" required>
+            <span class="inv-at">@</span>
+            <div class="domain-wrap">
+              <input type="text" id="ipMailDomain" value="mail.ru" maxlength="60" autocomplete="off" required>
+              <div class="domain-suggest" id="ipMailSuggest"></div>
+            </div>
+          </div>
+          <span class="inv-hint">Имя и домен вводятся отдельно. Сюда придёт счёт.</span>
+        </label>
+
+        <label>Комментарий
+          <textarea id="ipComment" rows="2" maxlength="500" placeholder="Нужен договор и акт, оплата по безналу"></textarea>
+          <span class="inv-hint">Какие документы нужны и на кого их оформить.</span>
+        </label>
+
+        <div class="inv-err" id="ipErr"></div>
+        <div class="inv-actions">
+          <button type="submit" class="inv-send" id="ipSend">Отправить заявку</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="ip-done" id="ipDone">
+      <h2>Заявка отправлена</h2>
+      <p>Ответим на <b id="ipDoneMail">—</b> в течение рабочего дня. После оплаты доступ включится автоматически.</p>
+      <div class="ip-done-actions">
+        <button type="button" class="ip-btn" id="ipDonePay" style="display:none">Оплатить сразу онлайн</button>
+        <a class="ip-btn ghost" href="{{ back_url }}">К тарифам</a>
+      </div>
+    </div>
+  </div>
+</div>
+''' + FOOTER + r'''
+<script>
+(function(){
+  var LOGGED = {{ 'true' if logged_in else 'false' }};
+  var ONLINE = {{ 'true' if online_pay else 'false' }};
+  var PRE = {{ pre|tojson }};
+  var CUSTOM = {{ custom|tojson }};
+  var payer = {{ payer|tojson }};
+  var $ = function(id){ return document.getElementById(id); };
+  var planSel = $('ipPlan'), orgEl = $('ipOrg'), innEl = $('ipInn'), phoneEl = $('ipPhone');
+  var mailName = $('ipMailName'), mailDomain = $('ipMailDomain');
+
+  function money(n){ return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' '); }
+  function validInn(v){
+    if(!/^\d{10}(\d{2})?$/.test(v)) return false;
+    var n = v.split('').map(Number);
+    function chk(w){ return w.reduce(function(s, k, i){ return s + k * n[i]; }, 0) % 11 % 10; }
+    if(n.length === 10) return chk([2,4,10,3,5,9,4,6,8]) === n[9];
+    return chk([7,2,4,10,3,5,9,4,6,8]) === n[10] && chk([3,7,2,4,10,3,5,9,4,6,8]) === n[11];
+  }
+  function showErr(msg, field){
+    var e = $('ipErr'); e.textContent = msg || ''; e.classList.toggle('show', !!msg);
+    if(field){ field.setAttribute('aria-invalid', 'true'); field.focus({preventScroll:true}); field.scrollIntoView({block:'nearest'}); }
+  }
+  $('ipForm').addEventListener('input', function(e){ if(e.target.matches('input')) e.target.removeAttribute('aria-invalid'); });
+
+  function opt(){ return planSel.options[planSel.selectedIndex]; }
+  function paintSum(){
+    var o = opt();
+    $('ipSumName').textContent = o.dataset.name;
+    $('ipSumTerm').textContent = o.dataset.days + ' дн. · ' + o.dataset.searches + ' сверок';
+    $('ipSumPrice').textContent = money(o.dataset.price);
+    var btn = $('ipPayBtn');
+    if(btn && !btn.disabled) btn.textContent = 'Оплатить ' + money(o.dataset.price) + ' ₽ онлайн';
+  }
+  planSel.addEventListener('change', paintSum);
+
+  function setPayer(p){
+    payer = (p === 'person') ? 'person' : 'org';
+    document.querySelectorAll('.ip-payer button').forEach(function(b){ b.classList.toggle('on', b.dataset.payer === payer); });
+    var person = payer === 'person';
+    $('ipOrgLabel').textContent = person ? 'ФИО плательщика' : 'Организация или ИП';
+    orgEl.placeholder = person ? 'Иванова Мария Петровна' : 'МБУК «Центральная библиотека»';
+    $('ipOrgHint').textContent = person ? 'Полностью, как в документе — на это имя выставим счёт.' : 'Официальное название для счёта.';
+    $('ipInnWrap').style.display = person ? 'none' : '';
+    $('ipRow').classList.toggle('one', person);
+    var box = $('ipPay');
+    box.classList.add('show');
+    $('ipPayText').textContent = person
+      ? 'Счёт не обязателен: можно сразу оплатить картой или через СБП (QR-код) на странице оплаты — доступ включится автоматически.'
+      : 'Организация тоже может оплатить сразу картой или через СБП, не дожидаясь счёта.';
+    showErr('');
+  }
+  document.querySelectorAll('.ip-payer button').forEach(function(b){
+    b.addEventListener('click', function(){ setPayer(b.dataset.payer); });
+  });
+
+  /* ИНН: только цифры, не больше 12 */
+  function innDigits(){
+    var v = innEl.value.replace(/\D/g, '').slice(0, 12);
+    if(v !== innEl.value) innEl.value = v;
+    var c = $('ipInnCount');
+    c.textContent = v.length + ' / 12';
+    c.classList.toggle('ok', v.length === 10 || v.length === 12);
+  }
+  innEl.addEventListener('input', innDigits);
+  innEl.addEventListener('paste', function(){ setTimeout(innDigits, 0); });
+  innEl.addEventListener('keypress', function(e){ if(e.key.length === 1 && !/\d/.test(e.key)) e.preventDefault(); });
+
+  /* Название / ФИО: допустимые символы */
+  function cleanOrg(){
+    var re = payer === 'person' ? /[^A-Za-zА-Яа-яЁё\s\-\.']/g : /[^A-Za-zА-Яа-яЁё0-9\s«»"'\-\.,()№\/&]/g;
+    var v = orgEl.value.replace(re, '').replace(/\s{2,}/g, ' ');
+    if(v !== orgEl.value) orgEl.value = v;
+  }
+  orgEl.addEventListener('input', cleanOrg);
+  orgEl.addEventListener('paste', function(){ setTimeout(cleanOrg, 0); });
+
+  /* Телефон: +7 900 000-00-00 */
+  function fmtPhone(){
+    var d = (phoneEl.value || '').replace(/\D/g, '');
+    if(d.charAt(0) === '8') d = '7' + d.slice(1);
+    if(d.charAt(0) !== '7') d = '7' + d;
+    d = d.slice(0, 11);
+    var out = '+7';
+    if(d.length > 1) out += ' ' + d.slice(1, 4);
+    if(d.length > 4) out += ' ' + d.slice(4, 7);
+    if(d.length > 7) out += '-' + d.slice(7, 9);
+    if(d.length > 9) out += '-' + d.slice(9, 11);
+    phoneEl.value = out;
+  }
+  phoneEl.addEventListener('input', fmtPhone);
+  phoneEl.addEventListener('focus', function(){ if(!phoneEl.value) phoneEl.value = '+7 '; });
+  phoneEl.addEventListener('blur', function(){ var d = phoneEl.value.replace(/\D/g, ''); if(!d || d === '7') phoneEl.value = ''; else fmtPhone(); });
+
+  /* E-mail: имя + домен с подсказками (как в регистрации) */
+  (function(){
+    var DOMAINS = ['gmail.com','mail.ru','yandex.ru','yandex.com','rambler.ru','bk.ru','inbox.ru','list.ru','ya.ru','icloud.com','outlook.com','hotmail.com','yahoo.com','protonmail.com'];
+    var sug = $('ipMailSuggest'), matches = [], active = -1, t = null;
+    function hide(){ sug.classList.remove('show'); sug.innerHTML = ''; active = -1; }
+    function render(q){
+      q = (q || '').toLowerCase().trim();
+      var a = DOMAINS.filter(function(d){ return q && d.indexOf(q) === 0; });
+      var b = DOMAINS.filter(function(d){ return q && d.indexOf(q) > 0; });
+      matches = q ? a.concat(b) : DOMAINS.slice();
+      if(!matches.length){ hide(); return; }
+      sug.innerHTML = matches.map(function(d, i){ return '<div class="ds-item' + (i === active ? ' active' : '') + '" data-i="' + i + '">' + d + '</div>'; }).join('');
+      sug.classList.add('show');
+    }
+    function setActive(i){
+      var items = sug.querySelectorAll('.ds-item'); if(!items.length) return;
+      if(i < 0) i = items.length - 1; if(i >= items.length) i = 0;
+      items.forEach(function(el){ el.classList.remove('active'); }); items[i].classList.add('active'); active = i;
+    }
+    sug.addEventListener('mousedown', function(e){
+      var it = e.target.closest('.ds-item'); if(!it) return;
+      e.preventDefault(); mailDomain.value = it.textContent; hide();
+    });
+    mailDomain.addEventListener('focus', function(){ this.select(); render(this.value); });
+    mailDomain.addEventListener('input', function(){ render(this.value); });
+    mailDomain.addEventListener('blur', function(){ clearTimeout(t); t = setTimeout(hide, 120); });
+    mailDomain.addEventListener('keydown', function(e){
+      var open = sug.classList.contains('show');
+      if(e.key === 'ArrowDown'){ e.preventDefault(); if(!open) render(this.value); else setActive(active + 1); }
+      else if(e.key === 'ArrowUp'){ e.preventDefault(); if(open) setActive(active - 1); }
+      else if(e.key === 'Enter' && open && active >= 0){ e.preventDefault(); mailDomain.value = matches[active]; hide(); }
+      else if(e.key === 'Escape'){ hide(); }
+    });
+    mailName.addEventListener('input', function(){
+      var v = this.value, at = v.indexOf('@'); if(at < 0) return;
+      this.value = v.slice(0, at).trim(); mailDomain.value = v.slice(at + 1).trim(); mailDomain.focus(); render(mailDomain.value);
+    });
+  })();
+
+  async function payOnline(btn){
+    if(!LOGGED){ location.href = '/login?need=tariff&to=pay'; return; }
+    var body = {plan: planSel.value, method: 'any'};
+    if(planSel.value === 'custom'){ body.days = CUSTOM.days; body.searches = CUSTOM.searches; }
+    var old = btn.textContent; btn.disabled = true; btn.textContent = 'Открываем страницу оплаты…';
+    try{
+      var r = await fetch('/api/pay/order', {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+      var d = await r.json().catch(function(){ return {}; });
+      if(d.success && d.redirect_url){ location.href = d.redirect_url; return; }
+      var msg = d.error || 'Не удалось открыть страницу оплаты';
+      if(window.toastErr) toastErr('Оплата недоступна', msg); else showErr(msg);
+    }catch(e){ showErr('Ошибка сети. Проверьте интернет и попробуйте ещё раз'); }
+    btn.disabled = false; btn.textContent = old;
+  }
+  $('ipPayBtn').addEventListener('click', function(){ payOnline(this); });
+  $('ipDonePay').addEventListener('click', function(){ payOnline(this); });
+
+  $('ipForm').addEventListener('submit', async function(e){
+    e.preventDefault();
+    var org = orgEl.value.trim(), inn = innEl.value.trim();
+    var email = mailName.value.trim() ? (mailName.value.trim() + '@' + mailDomain.value.trim()) : '';
+    var phone = phoneEl.value.trim(), digits = phone.replace(/\D/g, '');
+    if(digits.charAt(0) === '8' && digits.length === 11) digits = '7' + digits.slice(1);
+    if(org.length < 4 || org.split(/\s+/).length < 2 || !/[A-Za-zА-Яа-яЁё]{3}/.test(org)){
+      showErr(payer === 'person' ? 'Укажите ФИО полностью — фамилия и имя' : 'Укажите полное название организации или ФИО ИП', orgEl); return; }
+    if(payer === 'org' && !validInn(inn)){
+      showErr(inn.length === 10 || inn.length === 12 ? 'ИНН не прошёл проверку — сверьте цифры' : 'ИНН — 10 или 12 цифр', innEl); return; }
+    if(!/^7\d{10}$/.test(digits)){ showErr('Укажите телефон в формате +7 900 000-00-00', phoneEl); return; }
+    if(!/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}$/.test(email) || email.indexOf('..') >= 0){ showErr('Проверьте e-mail', mailName); return; }
+    var btn = $('ipSend'), old = btn.textContent; btn.disabled = true; btn.textContent = 'Отправляем…'; showErr('');
+    var body = {plan: planSel.value, payer: payer, org: org, inn: payer === 'org' ? inn : '', email: email, phone: phone, comment: $('ipComment').value.trim(), method: 'invoice'};
+    if(planSel.value === 'custom'){ body.days = CUSTOM.days; body.searches = CUSTOM.searches; }
+    try{
+      var r = await fetch('/api/invoice_request', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+      var j = await r.json().catch(function(){ return {}; });
+      if(j.success){
+        if(j.redirect_url){ window.location.href = j.redirect_url; return; }
+        $('ipFormWrap').style.display = 'none';
+        $('ipDoneMail').textContent = email;
+        $('ipDone').classList.add('show');
+        $('ipDonePay').style.display = ONLINE ? '' : 'none';
+        if(window.toastOk) toastOk(j.auto ? 'Счёт готов' : 'Заявка отправлена', j.message || ('Ответим на ' + email));
+        window.scrollTo({top: 0, behavior: 'smooth'});
+      } else { showErr(j.error || 'Не удалось отправить заявку'); }
+    }catch(err){ showErr('Ошибка сети. Проверьте интернет и попробуйте ещё раз'); }
+    btn.disabled = false; btn.textContent = old;
+  });
+
+  /* Начальные значения */
+  if(PRE.org) orgEl.value = PRE.org;
+  if(PRE.inn){ innEl.value = PRE.inn; innDigits(); } else { innDigits(); }
+  if(PRE.email && PRE.email.indexOf('@') > 0){ mailName.value = PRE.email.split('@')[0]; mailDomain.value = PRE.email.split('@')[1]; }
+  paintSum();
+  setPayer(payer);
+})();
+</script>
+</body></html>
+'''
+
+
+@app.route('/invoice')
+def invoice_page():
+    """Страница заявки на счёт: та же форма, что при регистрации (+ физлицо)."""
+    plans = plans_view()
+    plan = (request.args.get('plan') or 'base').strip()
+    payer = 'person' if request.args.get('payer') == 'person' else 'org'
+    days = searches = 0
+    if plan == 'custom':
+        try:
+            days = int(request.args.get('days') or 0)
+            searches = int(request.args.get('searches') or 0)
+        except (TypeError, ValueError):
+            days = searches = 0
+        if not (1 <= days <= MAX_ACCESS_DAYS and 1 <= searches <= MAX_SEARCH_LIMIT):
+            plan, days, searches = 'base', 0, 0
+    elif plan not in plans:
+        plan = 'base'
+    rates = custom_rates()
+    custom_price = days * rates['day'] + searches * rates['search']
+    logged = bool(check_auth_soft()) and not is_demo()
+    pre = {'org': '', 'inn': '', 'email': ''}
+    if logged:
+        ud = load_users().get(session.get('user'), {}) or {}
+        pre['email'] = ud.get('email') or ''
+        org = ud.get('org') or {}
+        if ud.get('account_type') == 'org' and isinstance(org, dict):
+            pre['org'] = org.get('name') or ''
+            pre['inn'] = org.get('inn') or ''
+            payer = 'org'
+    return render_template_string(
+        INVOICE_PAGE_HTML, plans=plans, plan=plan, payer=payer,
+        custom={'days': days, 'searches': searches},
+        custom_price=custom_price, custom_price_str=f'{custom_price:,}'.replace(',', ' '),
+        logged_in=logged, online_pay=_payments_ready(), pre=pre,
+        back_url='/tariff' if logged else '/register')
+
+
+
 @app.route('/api/invoice_request', methods=['POST'])
 def api_invoice_request():
-    """Заявка на счёт для организации (тариф «Максимум» и др.)."""
+    """Счёт для организации: ЮKassa счёт-ссылка автоматически; иначе очередь админу."""
     data = request.json or {}
     plan_id = str(data.get('plan') or 'max').strip()
     plan = current_plans().get(plan_id)
+    custom_days = custom_searches = 0
     if plan_id == 'custom':
         try:
-            days = int(data.get('days') or 0)
-            searches = int(data.get('searches') or 0)
+            custom_days = int(data.get('days') or 0)
+            custom_searches = int(data.get('searches') or 0)
         except (ValueError, TypeError):
-            days = searches = 0
-        if not (1 <= days <= MAX_ACCESS_DAYS and 1 <= searches <= MAX_SEARCH_LIMIT):
+            custom_days = custom_searches = 0
+        if not (1 <= custom_days <= MAX_ACCESS_DAYS and 1 <= custom_searches <= MAX_SEARCH_LIMIT):
             return jsonify({'success': False, 'error': 'Проверьте срок и число сверок'}), 400
         rates = custom_rates()
-        plan = {'name': 'Свой тариф', 'days': days, 'searches': searches,
-                'price': days * rates['day'] + searches * rates['search']}
+        plan = {
+            'name': 'Свой тариф',
+            'days': custom_days,
+            'searches': custom_searches,
+            'price': custom_days * rates['day'] + custom_searches * rates['search'],
+        }
     if not plan:
         return jsonify({'success': False, 'error': 'Неизвестный тариф'}), 400
-    org = (data.get('org') or '').strip()[:200]
-    inn = str(data.get('inn') or '').strip()
-    email = (data.get('email') or '').strip()[:120]
-    phone = (data.get('phone') or '').strip()[:30]
-    phone_digits = ''.join(ch for ch in phone if ch.isdigit())
-    if phone_digits.startswith('8') and len(phone_digits) == 11:
-        phone_digits = '7' + phone_digits[1:]
+
+    org = (data.get('org') or data.get('organization') or '').strip()[:200]
+    inn = re.sub(r'\D', '', str(data.get('inn') or ''))[:12]
+    phone = (data.get('phone') or '').strip()[:40]
+    email = (data.get('email') or '').strip()[:200]
     comment = (data.get('comment') or '').strip()[:500]
-    method = str(data.get('method') or 'invoice').strip()[:20]
-    if len(org) < 4 or len(org.split()) < 2 or len(re.findall(r'[A-Za-zА-Яа-яЁё]', org)) < 3:
-        return jsonify({'success': False, 'error': 'Укажите полное название организации или ФИО ИП'}), 400
-    if not _valid_invoice_inn(inn):
-        return jsonify({'success': False, 'error': 'Проверьте ИНН: 10 или 12 цифр и контрольное число'}), 400
-    if not re.fullmatch(r'\+?[\d\s()\-]+', phone) or not re.fullmatch(r'7\d{10}', phone_digits):
-        return jsonify({'success': False, 'error': 'Укажите телефон в формате +7 900 000-00-00'}), 400
-    phone = '+' + phone_digits
-    if (not re.fullmatch(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}', email)
-            or '..' in email):
-        return jsonify({'success': False, 'error': 'Проверьте адрес электронной почты'}), 400
-    allowed, wait = check_rate_limit(email or org, 'invoice')
-    if not allowed:
-        return jsonify({'success': False, 'error': f'Подождите {wait} сек.'})
-    register_rate_hit(email or org, 'invoice')
-    user = session.get('user') or ''
+    payer = (data.get('payer') or 'org').strip()
+    if not email or '@' not in email:
+        return jsonify({'success': False, 'error': 'Укажите e-mail для счёта'}), 400
+    if payer != 'person' and not org:
+        return jsonify({'success': False, 'error': 'Укажите название организации'}), 400
+
+    user = session.get('user') if check_auth_soft() else None
+    price = float(plan.get('price') or 0)
+    days = int(plan.get('days') or 0)
+    searches = int(plan.get('searches') or 0)
+    desc = f"Счёт «{plan.get('name')}»: {days} дн., {searches} сверок"
+    if org:
+        desc = f"{desc} · {org}"
+
+    # Автосчёт через ЮKassa (без ручной работы админа)
+    if _payments_ready() and user and not is_demo():
+        try:
+            ud = load_users().get(user) or {}
+            kind = 'renewal' if ud.get('approved') else 'registration'
+            order = payments_core.create_order(
+                user, kind, days, searches, price,
+                email=email, description=desc[:128],
+                extra={'payment_method': 'invoice'})
+            url = payments_core.start_invoice(order)
+            if url:
+                safe_url = html_escape(url, quote=True)
+                mail_html = (
+                    '<html><body style="font-family:Arial,sans-serif;padding:20px">'
+                    '<h2>Счёт на оплату — %s</h2>'
+                    '<p>%s</p>'
+                    '<p>Сумма: <b>%.2f ₽</b></p>'
+                    '<p><a href="%s" style="display:inline-block;padding:12px 18px;'
+                    'background:#478e61;color:#fff;border-radius:8px;text-decoration:none">'
+                    'Открыть счёт и оплатить</a></p>'
+                    '<p style="color:#666;font-size:12px">Ссылка сохранена в истории платежей аккаунта.</p>'
+                    '</body></html>'
+                ) % (html_escape(BRAND_NAME), html_escape(desc), price, safe_url)
+                try:
+                    _send_email_async(
+                        email, 'Счёт на оплату — ' + BRAND_NAME, mail_html,
+                        body_plain='%s\nК оплате: %.2f ₽\n%s' % (desc, price, url))
+                except Exception:
+                    pass
+                add_log(user, 'auto_invoice', '%s %.0f → %s' % (plan_id, price, email))
+                return jsonify({
+                    'success': True, 'auto': True, 'order_id': order['id'],
+                    'redirect_url': url,
+                    'message': 'Счёт-ссылка создана и отправлена на e-mail.',
+                })
+        except Exception as e:
+            log_error('[AUTO_INVOICE] %s' % e)
+
+    # Fallback: очередь администратору
+    req = {
+        'id': secrets.token_hex(8),
+        'user': user or 'guest',
+        'plan': plan_id,
+        'plan_name': plan.get('name'),
+        'price': price,
+        'days': days,
+        'searches': searches,
+        'org': org,
+        'inn': inn,
+        'phone': phone,
+        'email': email,
+        'comment': comment,
+        'payer': payer,
+        'status': 'pending',
+        'created_at': datetime.now().isoformat(),
+    }
+    with action_lock:
+        reqs = load_json(INVOICE_FILE, {}) or {}
+        key = user or 'guest'
+        arr = reqs.get(key, [])
+        if not isinstance(arr, list):
+            arr = []
+        arr.append(req)
+        reqs[key] = arr[-100:]
+        save_json(INVOICE_FILE, reqs)
     try:
-        with action_lock:
-            reqs = load_json(INVOICE_FILE, {})
-            if not isinstance(reqs, dict):
-                reqs = {}
-            ts = datetime.now().isoformat()
-            reqs[ts] = {
-                'plan': plan_id, 'plan_name': plan['name'], 'price': plan['price'],
-                'days': plan['days'], 'searches': plan['searches'],
-                'org': org, 'inn': inn, 'email': email, 'phone': phone, 'method': method,
-                'comment': comment, 'user': user, 'status': 'new',
-            }
-            if len(reqs) > 500:
-                for k in sorted(reqs.keys())[:-500]:
-                    del reqs[k]
-            save_json(INVOICE_FILE, reqs)
-            _mark_renew_started(user)
-    except Exception as e:
-        log_error(f"[INVOICE] save: {e}")
-        return jsonify({'success': False, 'error': 'Не удалось сохранить заявку'})
-    add_notification('adminYU', 'Заявка на счёт',
-                     f'{org} (ИНН {inn}) — {plan["name"]}, {plan["price"]} ₽',
-                     'warning', from_user=user or None, link='/admin')
-    safe_org = html_escape(org)
-    safe_comment = html_escape(comment).replace('\n', '<br>')
-    body_html = f"""<html><body style="font-family:Arial;background:var(--bg-0);padding:40px;">
-    <div style="max-width:520px;margin:0 auto;background:var(--bg-1);border-radius:16px;padding:28px;border:1px solid var(--line);">
-    <h2 style="color:#ffd93d;text-align:center;margin-bottom:14px;">Заявка на счёт</h2>
-    <p style="color:var(--fg-1);"><b style="color:var(--accent);">Тариф:</b> {html_escape(plan['name'])} — {plan['price']} ₽ / {plan['days']} дн., {plan['searches']} сверок</p>
-    <p style="color:var(--fg-1);"><b style="color:var(--accent);">Организация:</b> {safe_org}</p>
-    <p style="color:var(--fg-1);"><b style="color:var(--accent);">ИНН:</b> {html_escape(inn)}</p>
-    <p style="color:var(--fg-1);"><b style="color:var(--accent);">E-mail:</b> {html_escape(email)}</p>
-    <p style="color:var(--fg-1);"><b style="color:var(--accent);">Телефон:</b> {html_escape(phone or '—')}</p>
-    <p style="color:var(--fg-1);"><b style="color:var(--accent);">Аккаунт:</b> {html_escape(user or 'без входа')}</p>
-    <div style="background:var(--bg-0);padding:14px;border-radius:10px;color:var(--fg-0);font-size:14px;line-height:1.6;margin-top:12px;">{safe_comment or '—'}</div>
-    </div></body></html>"""
-    try:
-        threading.Thread(target=send_email,
-                         args=(ADMIN_EMAIL, f'Счёт: {org} — {plan["name"]}', body_html),
-                         daemon=True).start()
+        if ADMIN_EMAIL:
+            _send_email_async(
+                ADMIN_EMAIL,
+                'Заявка на счёт: %s' % (org or user or 'guest'),
+                '<p>Тариф: %s · %.0f ₽</p><p>Орг: %s · ИНН %s</p>'
+                '<p>Email: %s · Тел: %s</p><p>%s</p>' % (
+                    html_escape(str(plan.get('name'))), price,
+                    html_escape(org), html_escape(inn),
+                    html_escape(email), html_escape(phone), html_escape(comment)),
+            )
     except Exception:
         pass
-    return jsonify({'success': True})
+    add_log(user or 'anon', 'invoice_request', '%s %s' % (plan_id, email))
+    return jsonify({
+        'success': True, 'auto': False,
+        'message': 'Заявка принята. Счёт подготовим и отправим на e-mail.',
+    })
+
 
 
 @app.route('/api/renew_request', methods=['POST'])
@@ -37198,13 +38124,34 @@ def _desktop_sync_snapshot(user):
 @app.route('/api/desktop/version')
 def api_desktop_version():
     platform = (request.args.get('platform') or 'windows').lower()
+    # алиасы с браузера / electron
+    aliases = {
+        'win': 'windows', 'win32': 'windows', 'windows': 'windows',
+        'mac': 'macos', 'darwin': 'macos', 'macos': 'macos', 'osx': 'macos',
+        'linux': 'linux',
+    }
+    platform = aliases.get(platform, platform)
     files = _desktop_release_files()
     if platform not in files:
         return jsonify({'error': 'Неизвестная платформа'}), 400
     release = files[platform]
-    return jsonify({'web_version': WEB_VERSION, 'desktop_version': DESKTOP_RELEASE_VERSION,
-                    'desktop_download_ready': os.path.isfile(release), 'desktop_sync': True,
-                    'desktop_bridge_version': 2, 'platform': platform})
+    ready = os.path.isfile(release)
+    size = ''
+    try:
+        if ready:
+            size = _human_size(release)
+    except Exception:
+        pass
+    return jsonify({
+        'web_version': WEB_VERSION,
+        'desktop_version': DESKTOP_RELEASE_VERSION,
+        'desktop_download_ready': ready,
+        'desktop_sync': True,
+        'desktop_bridge_version': 2,
+        'platform': platform,
+        'download_url': ('/desktop/download/file?platform=' + platform) if ready else '',
+        'size': size,
+    })
 
 
 @app.route('/api/desktop/identity')
@@ -38261,6 +39208,13 @@ def _inject_app_download_banner(response):
         pass
     return response
 
+
+try:
+    _register_seo_verify_file_routes(app)
+except Exception as _seo_e:
+    print('[SEO_VERIFY]', _seo_e)
+
+# end seo verify routes
 
 if __name__ == '__main__':
     try:

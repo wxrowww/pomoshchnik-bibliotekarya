@@ -1,0 +1,233 @@
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Net;
+using System.Security.Cryptography;
+using System.Windows.Forms;
+
+internal static class Program
+{
+    private const string Version = "__VERSION__";
+    private const string ExpectedSha256 = "__SHA256__";
+    private const string FileName = "Pomoshchnik-bibliotekarya-Setup-" + Version + ".exe";
+    private const string DownloadUrl = "https://github.com/wxrowww/pomoshchnik-bibliotekarya/releases/download/__TAG__/" + FileName;
+
+    [STAThread]
+    private static void Main()
+    {
+        ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        Application.Run(new DownloadForm());
+    }
+
+    private sealed class DownloadForm : Form
+    {
+        private readonly Label status = new Label();
+        private readonly ProgressBar progress = new ProgressBar();
+        private readonly Button start = new Button();
+        private readonly BackgroundWorker worker = new BackgroundWorker();
+
+        internal DownloadForm()
+        {
+            Text = "Установка Помощника библиотекаря";
+            ClientSize = new Size(490, 270);
+            MinimumSize = new Size(490, 300);
+            StartPosition = FormStartPosition.CenterScreen;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            Font = new Font("Segoe UI", 10);
+            BackColor = Color.FromArgb(13, 30, 21);
+            ForeColor = Color.FromArgb(231, 245, 234);
+
+            var logo = new Label { Text = "SF", Left = 24, Top = 25, Width = 48, Height = 48,
+                TextAlign = ContentAlignment.MiddleCenter, BackColor = Color.FromArgb(37, 91, 62),
+                ForeColor = Color.White, Font = new Font("Georgia", 17, FontStyle.Bold) };
+            var title = new Label { Text = "Помощник библиотекаря", Left = 88, Top = 24,
+                Width = 375, Height = 32, Font = new Font("Segoe UI", 17, FontStyle.Bold) };
+            var subtitle = new Label { Text = "Установка версии " + Version, Left = 90, Top = 59,
+                Width = 360, Height = 22, ForeColor = Color.FromArgb(164, 196, 173) };
+            var separator = new Panel { Left = 24, Top = 97, Width = 442, Height = 1,
+                BackColor = Color.FromArgb(50, 79, 59) };
+            status.Text = "Скачаем установщик с GitHub и проверим файл.";
+            status.ForeColor = Color.FromArgb(203, 224, 207);
+            status.SetBounds(24, 117, 442, 45);
+            progress.SetBounds(24, 169, 442, 18);
+            progress.Style = ProgressBarStyle.Continuous;
+            progress.ForeColor = Color.FromArgb(103, 199, 143);
+            start.Text = "Скачать и установить";
+            start.SetBounds(246, 209, 220, 39);
+            start.FlatStyle = FlatStyle.Flat;
+            start.FlatAppearance.BorderSize = 0;
+            start.BackColor = Color.FromArgb(114, 204, 151);
+            start.ForeColor = Color.FromArgb(9, 32, 18);
+            start.Font = new Font("Segoe UI", 10, FontStyle.Bold);
+            start.Click += delegate { BeginDownload(); };
+            var note = new Label { Text = "Источник: GitHub Releases", Left = 24, Top = 216,
+                Width = 216, Height = 25, ForeColor = Color.FromArgb(139, 173, 149),
+                Font = new Font("Segoe UI", 9) };
+            Controls.AddRange(new Control[] { logo, title, subtitle, separator, status, progress, note, start });
+            worker.WorkerReportsProgress = true;
+            worker.DoWork += Download;
+            worker.ProgressChanged += delegate(object sender, ProgressChangedEventArgs e)
+            {
+                progress.Value = Math.Max(0, Math.Min(100, e.ProgressPercentage));
+                status.Text = e.UserState as string ?? "Скачивание...";
+            };
+            worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e)
+            {
+                if (e.Error != null)
+                {
+                    status.Text = "Не удалось скачать установщик. Проверьте подключение и повторите.";
+                    start.Enabled = true;
+                    start.Text = "Повторить";
+                    MessageBox.Show(this, e.Error.Message, "Ошибка загрузки", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+                try
+                {
+                    status.Text = "Закрываем приложение перед обновлением...";
+                    if (!CloseRunningApp())
+                    {
+                        start.Enabled = true;
+                        start.Text = "Продолжить установку";
+                        status.Text = "Закройте приложение и нажмите «Продолжить установку».";
+                        return;
+                    }
+                    Process.Start(new ProcessStartInfo((string)e.Result) { UseShellExecute = true });
+                    Close();
+                }
+                catch (Exception ex)
+                {
+                    start.Enabled = true;
+                    status.Text = "Файл загружен, но запуск не удался.";
+                    MessageBox.Show(this, ex.Message, "Ошибка запуска", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            };
+        }
+
+        private void BeginDownload()
+        {
+            start.Enabled = false;
+            status.Text = "Подключение к GitHub...";
+            worker.RunWorkerAsync();
+        }
+
+        private static bool CloseRunningApp()
+        {
+            foreach (var process in Process.GetProcessesByName("Помощник библиотекаря"))
+            {
+                using (process)
+                {
+                    if (process.HasExited) continue;
+                    if (process.MainWindowHandle == IntPtr.Zero) continue;
+                    if (!process.CloseMainWindow()) return false;
+                    if (!process.WaitForExit(15000)) return false;
+                }
+            }
+            for (var attempt = 0; attempt < 10; attempt++)
+            {
+                var running = false;
+                foreach (var process in Process.GetProcessesByName("Помощник библиотекаря"))
+                {
+                    using (process) { if (!process.HasExited) running = true; }
+                }
+                if (!running) return true;
+                System.Threading.Thread.Sleep(500);
+            }
+            return false;
+        }
+
+        private void Download(object sender, DoWorkEventArgs e)
+        {
+            var folder = Path.Combine(Path.GetTempPath(), "Pomoshchnik-bibliotekarya");
+            Directory.CreateDirectory(folder);
+            var full = Path.Combine(folder, FileName);
+            var partial = full + ".part";
+            if (File.Exists(full) && IsValid(full)) { e.Result = full; return; }
+            if (File.Exists(full)) File.Delete(full);
+            if (File.Exists(partial) && IsValid(partial))
+            {
+                File.Move(partial, full);
+                e.Result = full;
+                return;
+            }
+
+            Exception lastError = null;
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                try
+                {
+                    DownloadOnce(partial);
+                    if (!IsValid(partial))
+                    {
+                        File.Delete(partial);
+                        throw new InvalidDataException("Контрольная сумма установщика не совпала. Загрузите файл повторно.");
+                    }
+                    File.Move(partial, full);
+                    e.Result = full;
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    lastError = ex;
+                    if (attempt < 2) System.Threading.Thread.Sleep(1200 * (attempt + 1));
+                }
+            }
+            throw lastError ?? new IOException("Загрузка не удалась.");
+        }
+
+        private void DownloadOnce(string partial)
+        {
+            var existing = File.Exists(partial) ? new FileInfo(partial).Length : 0L;
+            var request = (HttpWebRequest)WebRequest.Create(DownloadUrl);
+            request.UserAgent = "Pomoshchnik-bibliotekarya-online-setup/" + Version;
+            request.AllowAutoRedirect = true;
+            request.Timeout = 30000;
+            request.ReadWriteTimeout = 120000;
+            if (existing > 0) request.AddRange(existing);
+
+            using (var response = (HttpWebResponse)request.GetResponse())
+            {
+                if (response.StatusCode != HttpStatusCode.OK && response.StatusCode != HttpStatusCode.PartialContent)
+                    throw new WebException("GitHub вернул ошибку " + (int)response.StatusCode);
+                var append = existing > 0 && response.StatusCode == HttpStatusCode.PartialContent;
+                var received = append ? existing : 0L;
+                var total = response.ContentLength > 0 ? received + response.ContentLength : 0L;
+                using (var source = response.GetResponseStream())
+                using (var target = new FileStream(partial, append ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    var buffer = new byte[65536];
+                    int count;
+                    var lastReport = DateTime.MinValue;
+                    while ((count = source.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        target.Write(buffer, 0, count);
+                        received += count;
+                        if ((DateTime.UtcNow - lastReport).TotalMilliseconds < 250) continue;
+                        var percent = total > 0 ? (int)Math.Min(100, received * 100 / total) : 0;
+                        var message = total > 0
+                            ? string.Format("Загружено {0:0} из {1:0} МБ ({2}%)", received / 1048576.0, total / 1048576.0, percent)
+                            : string.Format("Загружено {0:0} МБ", received / 1048576.0);
+                        worker.ReportProgress(percent, message);
+                        lastReport = DateTime.UtcNow;
+                    }
+                }
+                if (total > 0 && received != total) throw new IOException("Загрузка прервалась до завершения.");
+            }
+            worker.ReportProgress(100, "Проверяем файл перед запуском...");
+        }
+
+        private static bool IsValid(string file)
+        {
+            using (var stream = File.OpenRead(file))
+            using (var sha = SHA256.Create())
+            {
+                var digest = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+                return string.Equals(digest, ExpectedSha256, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+    }
+}

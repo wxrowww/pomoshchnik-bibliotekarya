@@ -6,8 +6,8 @@ root="$(cd "$here/.." && pwd)"
 out_dir="$here/build/backend"
 mkdir -p "$out_dir"
 cd "$root"
-main_web="$root/web (1).py"
-[ -f "$main_web" ] || { echo 'Основной код web (1).py не найден' >&2; exit 1; }
+main_web="$root/web.py"
+[ -f "$main_web" ] || { echo 'Основной код web.py не найден' >&2; exit 1; }
 python3 -m PyInstaller --noconfirm --clean --onedir --console \
   --name FSEMBackend \
   --hidden-import worker_core \

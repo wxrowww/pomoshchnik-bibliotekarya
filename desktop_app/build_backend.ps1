@@ -1,8 +1,8 @@
 $ErrorActionPreference = 'Stop'
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $projectRoot
-$mainWeb = Join-Path $projectRoot 'web (1).py'
-if (-not (Test-Path $mainWeb)) { throw 'Основной код web (1).py не найден' }
+$mainWeb = Join-Path $projectRoot 'web.py'
+if (-not (Test-Path $mainWeb)) { throw 'Основной код web.py не найден' }
 & python -m PyInstaller --noconfirm --clean --onedir --console `
     --name FSEMBackend `
     --hidden-import worker_core `

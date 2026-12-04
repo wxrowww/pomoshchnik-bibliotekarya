@@ -23,9 +23,16 @@ if ($LASTEXITCODE -ne 0) { throw 'Unable to brand Windows executable' }
 
 $appFolder = Join-Path $stage 'resources/app'
 New-Item -ItemType Directory -Force -Path $appFolder | Out-Null
-foreach ($name in @('main.cjs', 'preload.cjs', 'site-preload.cjs', 'shell.html', 'settings.html', 'package.json')) {
+foreach ($name in @('main.cjs', 'preload.cjs', 'site-preload.cjs', 'shell.html', 'settings.html', 'package.json', 'package-lock.json')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "electron/$name") -Destination (Join-Path $appFolder $name)
 }
+Push-Location $appFolder
+try {
+    & npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to install desktop runtime dependencies' }
+    & node -e "require.resolve('electron-updater')"
+    if ($LASTEXITCODE -ne 0) { throw 'electron-updater missing from desktop package' }
+} finally { Pop-Location }
 
 $backendFolder = Join-Path $stage 'desktop_app/backend_bin'
 New-Item -ItemType Directory -Force -Path $backendFolder | Out-Null
