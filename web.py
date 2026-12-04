@@ -23883,6 +23883,22 @@ PROFILE_HTML = '''<!DOCTYPE html>
 .switch-info{flex:1;min-width:0}
 .switch-info .t{font-size:14px;color:var(--fg-0);font-weight:600}
 .btn-full{width:100%;padding:14px;font-size:14px}
+.sess-list,.dev-list{display:flex;flex-direction:column;gap:8px}
+.sess-row,.dev-row{display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:12px 14px;border:1px solid var(--line);border-radius:11px;background:var(--bg-0)}
+.sess-row.current{border-color:rgba(var(--accent-rgb),.45);background:rgba(var(--accent-rgb),.06)}
+.sess-main{min-width:0}
+.sess-title,.dev-title{font-size:13.5px;font-weight:650;color:var(--fg-0)}
+.sess-meta,.dev-meta{font-size:11.5px;color:var(--fg-3);margin-top:4px;line-height:1.45;overflow-wrap:anywhere}
+.sess-badge{display:inline-block;font-size:10px;font-weight:700;color:var(--accent);
+  border:1px solid rgba(var(--accent-rgb),.4);border-radius:6px;padding:2px 6px;margin-left:6px}
+.sess-note{flex:none;font-size:11.5px;color:var(--fg-3)}
+.sess-close,.dev-off{flex:none;background:transparent;border:1px solid rgba(255,107,107,.45);
+  color:#ff6b6b;font:inherit;font-size:12px;font-weight:600;padding:7px 12px;border-radius:8px;cursor:pointer}
+.sess-close:hover,.dev-off:hover{background:rgba(255,107,107,.1);border-color:#ff6b6b}
+.sess-close:disabled,.dev-off:disabled{opacity:.5;cursor:default}
+.sess-empty{font-size:12.5px;color:var(--fg-3);padding:10px 2px}
+@media(max-width:600px){.sess-row,.dev-row{align-items:flex-start;flex-wrap:wrap}.sess-close{margin-left:auto}}
 .share-item{background:var(--bg-0);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:10px}
 .share-item.revoked,.share-item.expired{opacity:0.55}
 .share-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:8px}
@@ -30082,57 +30098,6 @@ def api_onboarding_done():
             users[user]['onboarding_done'] = True
             save_users(users)
     return jsonify({'ok': True})
-
-
-_ACCOUNT_SPA_PATHS = ('/app', '/library', '/fsem-poisk', '/desktop',
-                      '/stats', '/messenger', '/faq', '/tariff', '/profile', '/info')
-
-
-@app.before_request
-def _account_workspace_redirect():
-    if (request.method != 'GET' or request.args.get('workspace_frame') == '1'
-            or os.environ.get('FSEM_DESKTOP') == '1'):
-        return None
-    path = request.path
-    if path not in _ACCOUNT_SPA_PATHS + ('/app/file', '/app/photo', '/app/cloud'):
-        return None
-    if check_auth_soft():
-        view = path + (('?' + request.query_string.decode('utf-8')) if request.query_string else '')
-        return redirect(url_for('account_workspace', view=view))
-    return None
-
-
-@app.route('/workspace')
-def account_workspace():
-    """Persistent account shell; legacy section scripts run in an isolated frame."""
-    if not check_auth_soft():
-        return redirect(url_for('login_page'))
-    raw_view = request.args.get('view') or '/app'
-    raw_path = raw_view.split('?', 1)[0]
-    view = raw_view if (raw_view.startswith('/') and not raw_view.startswith('//')
-                        and raw_path in _ACCOUNT_SPA_PATHS + ('/app/file', '/app/photo', '/app/cloud')) else '/app'
-    from flask import json as flask_json
-    initial_view = flask_json.dumps(view, ensure_ascii=False).replace('<', '\\u003c')
-    page = ('<!DOCTYPE html><html lang="ru"><head>' + COMMON_HEAD +
-            '<title>Помощник библиотекаря</title><style>'
-            'html,body{height:100%;margin:0;overflow:hidden}'
-            '#workspaceFrame{display:block;width:100%;height:100vh;border:0;background:var(--bg-0)}'
-            'body.has-sidebar{overflow:hidden}'
-            '</style></head><body class="has-sidebar">' + _sidebar_html('app') +
-            '<iframe id="workspaceFrame" title="Раздел аккаунта" loading="eager"></iframe>' +
-            _SIDEBAR_JS + '<script>(function(){\n'
-            'var frame=document.getElementById("workspaceFrame");\n'
-            'var allowed=' + flask_json.dumps(list(_ACCOUNT_SPA_PATHS)) + ';\n'
-            'var current=' + initial_view + ';\n'
-            'function valid(path){if(path.charAt(0)!=="/" || path.slice(0,2)==="//")return false;var pathname=path.split("?")[0];return allowed.indexOf(pathname)>=0 || ["/app/file","/app/photo","/app/cloud"].indexOf(pathname)>=0;}\n'
-            'function active(path){document.querySelectorAll(".nav-sidebar a[href]").forEach(function(a){var u=new URL(a.href,location.href);a.classList.toggle("active",u.pathname===path || (u.pathname==="/app/file" && path.indexOf("/app/")===0));});}\n'
-            'function open(path,historyMode){if(!valid(path))return;current=path;frame.src=path+(path.indexOf("?")>=0?"&":"?")+"workspace_frame=1";active(path.split("?")[0]);if(historyMode){history[historyMode+"State"]({view:path},"","/workspace?view="+encodeURIComponent(path));}}\n'
-            'document.querySelector(".nav-sidebar").addEventListener("click",function(e){var a=e.target.closest("a[href]");if(!a || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)return;var u=new URL(a.href,location.href);if(u.origin!==location.origin || !valid(u.pathname))return;e.preventDefault();open(u.pathname+u.search,"push");});\n'
-            'frame.addEventListener("load",function(){try{var d=frame.contentDocument;if(!d || !d.body)return;var path=frame.contentWindow.location.pathname;if(!valid(path)){if(path==="/login" || path==="/logout")location.href=path;return;}var s=d.createElement("style");s.textContent=".nav-sidebar,.nav-toggle,.nav-backdrop{display:none!important}body.has-sidebar{padding-left:0!important}";d.head.appendChild(s);d.addEventListener("click",function(e){var a=e.target.closest("a[href]");if(!a || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || a.hasAttribute("download") || a.target==="_blank")return;var u=new URL(a.href,frame.contentWindow.location.href);if(u.origin===location.origin && valid(u.pathname)){e.preventDefault();open(u.pathname+u.search,"push");}});if(path!==current.split("?")[0]){current=path+frame.contentWindow.location.search.replace(/[?&]workspace_frame=1/,"");history.replaceState({view:current},"","/workspace?view="+encodeURIComponent(current));active(path);}}catch(err){}});\n'
-            'window.addEventListener("popstate",function(e){open((e.state&&e.state.view)||new URLSearchParams(location.search).get("view")||"/app",null);});\n'
-            'open(current,null);\n'
-            '})();</script></body></html>')
-    return page
 
 
 @app.route('/app')
