@@ -27792,6 +27792,7 @@ def desktop_page():
 <div class="dm-route dm-device-route"><div><b>Компьютер для сверки библиотеки</b>
   <p>Должен быть в сети с разрешением на сверку.</p></div>
   <select id="dmDefaultDevice" aria-label="Компьютер по умолчанию"><option value="">Выберите компьютер</option></select>
+  <div id="dmNoDevices" class="dm-no-devices" hidden>Компьютер пока не подключён к аккаунту сайта. В приложении откройте <b>Настройки → Подключить аккаунт сайта</b>, войдите в этот же аккаунт, затем обновите страницу. <a href="fsem://settings">Открыть настройки приложения</a></div>
 </div>
 <p class="dm-hint" id="dmPrefStatus" role="status"></p>
 </section>'''
@@ -27853,12 +27854,16 @@ def desktop_page():
 #dmPreferences .dm-route{padding:11px 13px}
 #dmPreferences .dm-route b{margin-bottom:8px}
 #dmPreferences .dm-route-choices button{padding:7px 12px;font-size:13px}
-#dmPreferences .dm-device-route{margin-top:9px;display:grid;grid-template-columns:minmax(0,1fr) minmax(190px,260px);gap:10px;align-items:center}
+#dmPreferences .dm-device-route{margin-top:9px;display:block}
 #dmPreferences .dm-device-route b{margin:0 0 3px}
 #dmPreferences .dm-device-route p{margin:0}
-#dmPreferences .dm-device-route select{padding:8px 10px;font-size:13px}
+#dmPreferences .dm-device-route select{width:min(100%,320px);margin-top:9px;padding:8px 10px;font-size:13px}
+#dmPreferences .dm-device-route select[hidden]{display:none}
+#dmPreferences .dm-no-devices{margin-top:8px;color:var(--fg-2);font-size:12.5px;line-height:1.55}
+#dmPreferences .dm-no-devices[hidden]{display:none}
+#dmPreferences .dm-no-devices a{color:var(--accent);font-weight:700}
 #dmPreferences .dm-hint:empty{display:none}
-@media(max-width:620px){ #dmPreferences .dm-device-route{grid-template-columns:1fr} #dmPreferences{padding:15px}}
+@media(max-width:620px){ #dmPreferences{padding:15px}}
 .dm-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .dm-head h2{margin:0}
 .dm-mini{background:transparent;border:1px solid var(--line-strong);color:var(--fg-1);font:inherit;
@@ -28105,7 +28110,7 @@ async function refreshDevices(){
     if(!devices.length){
       emptyBox(box, bridge
         ? 'Других устройств нет — этот компьютер настраивается выше.'
-        : 'Устройства появятся после входа в приложение в этот аккаунт.', !!bridge);
+        : 'Компьютеров пока нет. В приложении откройте «Настройки → Подключить аккаунт сайта» и войдите в этот же аккаунт.', !!bridge);
       return;
     }
     devices.forEach(device=>box.append(deviceRow(device)));
@@ -28236,6 +28241,10 @@ async function initDesktopPrefs(){
   try{
     desktopPrefs=await apiGet('/api/desktop/preferences');
     preferredDevices=await apiGet('/api/desktop/devices');
+    const empty=document.getElementById('dmNoDevices');
+    if(empty)empty.hidden=preferredDevices.length>0;
+    select.hidden=preferredDevices.length===0;
+    select.disabled=preferredDevices.length===0;
     preferredDevices.forEach(function(device){
       const option=document.createElement('option');option.value=device.id;
       option.textContent=device.name+(device.online?' · в сети':' · не в сети');select.append(option);
