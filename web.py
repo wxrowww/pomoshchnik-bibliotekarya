@@ -27632,9 +27632,9 @@ def _desktop_release_files():
 
 
 _DESKTOP_REMOTE_FILES = {
-    'macos-arm': ('https://github.com/wxrowww/pomoshchnik-bibliotekarya/releases/download/desktop-0.5.16/Pomoshchnik-bibliotekarya-AppleSilicon.dmg', '129 МБ', '45695c467f644c6ca7786004fba7595592197c78b99283c3fe4dd19d810996be'),
-    'macos-intel': ('https://github.com/wxrowww/pomoshchnik-bibliotekarya/releases/download/desktop-0.5.16/Pomoshchnik-bibliotekarya-Intel.dmg', '133 МБ', '56ec5a51d81f9887a40edb36884d8179e81d361967267b79be4883227798d7e8'),
-    'linux': ('https://github.com/wxrowww/pomoshchnik-bibliotekarya/releases/download/desktop-0.5.16/Pomoshchnik-bibliotekarya-0.5.16.AppImage', '154 МБ', '3d254e47f39cd9c266cfa2551c0676322641a4298154d2cfd3a5574c7f1f6163'),
+    'macos-arm': ('https://github.com/wxrowww/pomoshchnik-bibliotekarya/releases/download/desktop-0.5.17/Pomoshchnik-bibliotekarya-AppleSilicon.dmg', '129 МБ', 'a7387e6647e4c988627e358e0c327120fd0da96b1292f8e891e5ef5336c40e55'),
+    'macos-intel': ('https://github.com/wxrowww/pomoshchnik-bibliotekarya/releases/download/desktop-0.5.17/Pomoshchnik-bibliotekarya-Intel.dmg', '133 МБ', '91a6b3a73a2ea9d5e88b674f61baa4aa5e906306725c9cd34eaf2267fad73621'),
+    'linux': ('https://github.com/wxrowww/pomoshchnik-bibliotekarya/releases/download/desktop-0.5.17/Pomoshchnik-bibliotekarya-0.5.17.AppImage', '154 МБ', '54632fb6c27a0b50a5c0c28a838bd7a480f080b7b43647a5450dd97627688177'),
 }
 
 
