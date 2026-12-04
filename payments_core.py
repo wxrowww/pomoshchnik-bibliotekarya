@@ -392,8 +392,22 @@ def start_invoice(order: dict) -> str:
     if not order or not order.get('id'):
         raise PaymentError('Нет заказа')
 
+    payment_data = {
+        'amount': {'value': f"{float(order['price']):.2f}", 'currency': 'RUB'},
+        'capture': True,
+        'description': (order.get('description') or 'Оплата доступа')[:128],
+        'metadata': {
+            'order_id': order['id'],
+            'user': order.get('user') or '',
+            'kind': order.get('kind') or '',
+        },
+    }
+    receipt = _receipt_payload(order)
+    if receipt:
+        payment_data['receipt'] = receipt
     payload = {
-        'delivery_method_data': {'type': 'url'},
+        'payment_data': payment_data,
+        'delivery_method_data': {'type': 'self'},
         'cart': [{
             'description': (order.get('description') or 'Оплата доступа')[:128],
             'quantity': 1.0,
@@ -412,29 +426,15 @@ def start_invoice(order: dict) -> str:
         },
     }
 
-    try:
-        idem = f"inv-{order['id']}"
-        invoice = _yookassa_request('POST', '/invoices', payload, idempotence_key=idem)
-        invoice_id = invoice.get('id') or ''
-        delivery = invoice.get('delivery_method') or {}
-        url = delivery.get('url') or ''
-        if not url:
-            conf = invoice.get('confirmation') or {}
-            url = conf.get('confirmation_url') or conf.get('confirmation_data') or ''
-        update_order(
-            order['id'],
-            invoice_id=invoice_id,
-            confirmation_url=url,
-            payment_method='invoice',
-            provider_test=bool(invoice.get('test')),
-        )
-        if url:
-            return url
-    except PaymentError:
-        pass
-
-    order = update_order(order['id'], payment_method='any')
-    return start_payment(order)
+    idem = f"inv-{order['id']}"
+    invoice = _yookassa_request('POST', '/invoices', payload, idempotence_key=idem)
+    invoice_id = invoice.get('id') or ''
+    url = (invoice.get('delivery_method') or {}).get('url') or ''
+    if not invoice_id or not url:
+        raise PaymentError('ЮKassa не вернула счёт-ссылку')
+    update_order(order['id'], invoice_id=invoice_id, confirmation_url=url,
+                 payment_method='invoice', provider_test=bool(invoice.get('test')))
+    return url
 
 
 def verify_webhook(obj: dict) -> Tuple[dict, str]:
@@ -470,6 +470,20 @@ def verify_webhook(obj: dict) -> Tuple[dict, str]:
 
         if not order:
             raise PaymentError(f'Заказ для платежа {payment_id} не найден')
+
+        if (payment.get('amount') or {}).get('currency') != 'RUB':
+            raise PaymentError('Валюта платежа не совпадает с заказом')
+        invoice_id = order.get('invoice_id') or ''
+        if invoice_id:
+            if (payment.get('invoice_details') or {}).get('id') != invoice_id:
+                raise PaymentError('Платёж не относится к счёту заказа')
+            if order.get('provider_payment_id') and order['provider_payment_id'] != payment_id:
+                invoice = fetch_invoice(invoice_id)
+                if ((invoice.get('metadata') or {}).get('order_id') != order['id']
+                        or (invoice.get('payment_details') or {}).get('id') != payment_id):
+                    raise PaymentError('Повторная оплата счёта не подтверждена')
+        elif order.get('provider_payment_id') and order['provider_payment_id'] != payment_id:
+            raise PaymentError('Платёж не совпадает с заказом')
 
         amount = ((payment.get('amount') or {}).get('value')) or ''
         try:

@@ -1456,6 +1456,7 @@ RATE_LIMIT_RULES = {
     'send_code':        {'window': 900,  'max': 3},
     'reset_password':   {'window': 1800, 'max': 3},
     'support':          {'window': 300,  'max': 1},
+    'invoice':          {'window': 3600, 'max': 5},
     'admin_pwd_change': {'window': 900,  'max': 5},
 }
 
@@ -9077,7 +9078,7 @@ body.sb-collapsed .nav-link.desktop-download-link .app-new-badge{display:inline-
 .nav-sidebar .nav-brand .theme-logo{width:28px;height:28px}
 .nav-sidebar .nav-section.nav-top{padding:7px 8px;gap:2px}
 .nav-sidebar .nav-link{min-height:38px;padding:7px 11px;gap:10px;font-size:14px;line-height:1.2;box-sizing:border-box}
-.nav-sidebar .nav-link svg{width:22px;height:22px}
+.nav-sidebar .nav-link svg{width:25px;height:25px}
 .nav-sidebar .sb-title{padding:0 10px 3px;font-size:10px}
 .nav-sidebar .nav-spacer{min-height:0}
 .nav-sidebar .nav-tariff-info{padding:7px 9px;margin:3px 8px 4px;font-size:11.5px;line-height:1.35}
@@ -9089,29 +9090,29 @@ body.sb-collapsed .nav-link.desktop-download-link .app-new-badge{display:inline-
   body.sb-collapsed .nav-sidebar .nav-brand-row{min-height:0;padding:7px 0}
   body.sb-collapsed .nav-sidebar .sb-collapse-btn{margin:3px auto 0}
   body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn){min-height:38px;padding:7px 0;margin:0 6px}
-  body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn) svg{width:23px;height:23px}
+  body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn) svg{width:26px;height:26px}
   body.sb-collapsed .nav-sidebar .nav-section.nav-bottom{padding:5px 0 8px!important}
   body.sb-collapsed .nav-sidebar .sb-acc-btn{height:42px!important;min-height:42px!important}
 }
 @media(max-height:700px){
   .nav-sidebar .nav-brand-row{min-height:46px;padding-top:6px;padding-bottom:6px}
   .nav-sidebar .nav-link{min-height:35px;padding-top:6px;padding-bottom:6px;font-size:13.5px}
-  .nav-sidebar .nav-link svg{width:20px;height:20px}
+  .nav-sidebar .nav-link svg{width:23px;height:23px}
   .nav-sidebar .nav-section.nav-top{padding-top:5px;padding-bottom:5px;gap:1px}
   .nav-sidebar .nav-tariff-info{padding:5px 8px;line-height:1.25}
   .nav-sidebar .sb-acc-btn{min-height:37px!important;padding-top:6px!important;padding-bottom:6px!important}
   body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn){min-height:34px;padding-top:6px;padding-bottom:6px}
-  body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn) svg{width:21px;height:21px}
+  body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn) svg{width:24px;height:24px}
 }
 @media(max-height:560px){
   .nav-sidebar .nav-brand-row{min-height:42px;padding-top:4px;padding-bottom:4px}
   .nav-sidebar .nav-link{min-height:31px;padding-top:4px;padding-bottom:4px;font-size:13.5px}
-  .nav-sidebar .nav-link svg{width:19px;height:19px}
+  .nav-sidebar .nav-link svg{width:21px;height:21px}
   .nav-sidebar .nav-section.nav-top{padding-top:3px;padding-bottom:3px}
   .nav-sidebar .nav-tariff-info{padding:4px 7px;line-height:1.2}
   .nav-sidebar .sb-acc-btn{min-height:34px!important;padding-top:4px!important;padding-bottom:4px!important}
   body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn){min-height:30px;padding-top:4px;padding-bottom:4px}
-  body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn) svg{width:20px;height:20px}
+  body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn) svg{width:22px;height:22px}
 }
 @media(min-width:901px) and (max-height:500px){
   body.sb-collapsed .nav-sidebar .nav-brand-row{padding:3px 0}
@@ -29468,6 +29469,8 @@ def _apply_paid_order(order):
         return True
     if not user or kind not in ('registration', 'renewal'):
         return False
+    if order.get('applied_at'):
+        return True
     with action_lock:
         users = load_users()
         if user not in users:
@@ -29540,7 +29543,8 @@ def _paid_receipt_status(order):
 
 def _sync_payment_order(order):
     """Сверяет заказ с ЮKassa перед повторной оплатой и после возврата."""
-    if order.get('status') == 'canceled' or order.get('applied_at'):
+    if order.get('applied_at') or (order.get('status') == 'canceled'
+                                   and not order.get('provider_payment_id') and not order.get('invoice_id')):
         return order
     payment_id = order.get('provider_payment_id') or ''
     if order.get('invoice_id'):
@@ -29638,6 +29642,13 @@ def api_pay_create():
             # если способ сменился — create_order уже обнулил provider_payment_id
             url = payments_core.start_payment(order)
         if not url:
+            latest = payments_core.get_order(order['id'])
+            if latest and latest.get('status') == 'succeeded':
+                latest = _sync_payment_order(latest)
+                if latest.get('applied_at'):
+                    return jsonify({'success': True, 'already_paid': True,
+                                    'order_id': order['id'],
+                                    'redirect_url': url_for('tariff_page') + '?paid=1&order_id=' + order['id']})
             return jsonify({'success': False, 'error': 'Платёжная система не вернула ссылку'}), 502
         _mark_renew_started(user)
         if method == 'invoice' and ud.get('email') and not order.get('invoice_notified_at'):
@@ -34573,7 +34584,7 @@ def api_send_code():
     data = request.json or {}
     email = data.get('email', '').strip()
     theme = _mail_theme(data.get('theme'))
-    if not email or '@' not in email: return jsonify({'success': False, 'error': 'Неверный email'})
+    if not _valid_contact_email(email): return jsonify({'success': False, 'error': 'Неверный email'})
     allowed, wait = check_rate_limit(email, 'send_code')
     if not allowed: return jsonify({'success': False, 'error': f'Подождите {wait} сек.'})
     register_rate_hit(email, 'send_code')
@@ -34609,7 +34620,7 @@ def api_register_request():
     vcode = data.get('verification_code', '').strip()
     acct_type = 'org' if data.get('account_type') == 'org' else 'person'
     org_name = (data.get('org_name') or '').strip()[:200]
-    org_inn = re.sub(r'\D', '', data.get('org_inn') or '')
+    org_inn = str(data.get('org_inn') or '').strip()
     org_kpp = re.sub(r'\D', '', data.get('org_kpp') or '')[:9]
     org_city = (data.get('org_city') or '').strip()[:80]
     org_dir = (data.get('org_director') or '').strip()[:120]
@@ -34617,12 +34628,12 @@ def api_register_request():
     email = email_name + '@' + email_domain if email_name else ''
     if acct_type == 'org':
         if not org_name: return jsonify({'success': False, 'error': 'Укажите название организации'})
-        if len(org_inn) not in (10, 12): return jsonify({'success': False, 'error': 'ИНН — 10 цифр у организации, 12 у ИП'})
+        if not _valid_invoice_inn(org_inn): return jsonify({'success': False, 'error': 'Проверьте ИНН и контрольное число'})
     if not username or len(username) < 3: return jsonify({'success': False, 'error': 'Логин минимум 3 символа'})
     if not re.match(r'^[a-zA-Z0-9_]+$', username): return jsonify({'success': False, 'error': 'Только латиница, цифры, _'})
     if has_forbidden_words(username): return jsonify({'success': False, 'error': forbidden_message('Логин')})
     if org_name and has_forbidden_words(org_name): return jsonify({'success': False, 'error': forbidden_message('Название организации')})
-    if not email or '@' not in email: return jsonify({'success': False, 'error': 'Введите email'})
+    if not _valid_contact_email(email): return jsonify({'success': False, 'error': 'Введите корректный email'})
     if len(password) < 6: return jsonify({'success': False, 'error': 'Пароль минимум 6 символов'})
     if password != password_confirm: return jsonify({'success': False, 'error': 'Пароли не совпадают'})
     ok, err, meta = validate_new_password(password, username=username, email=email)
@@ -34660,82 +34671,8 @@ def api_register_request():
                 "files_photos_consent_version": "2026-11-25",
                 "cookie_policy_version": "2026-11-25",
                 "ip": (request.headers.get('X-Forwarded-For') or request.remote_addr or '')[:64],
-    },
-    'desktop': {
-        'title': 'Приложение и устройства',
-        'subtitle': 'Как скачать приложение, что видно на устройстве и как управлять разрешениями.',
-        'body': '''
-<details class="help-block" open><summary>Как установить приложение</summary>
-<div class="help-content">
-<ul>
-<li>Откройте <b>Аккаунт → Приложение и устройства</b> или пункт «Приложение и устройства» в боковом меню.</li>
-<li>Выберите свою систему: <b>Windows</b> (.exe), <b>macOS</b> (.dmg) или <b>Linux</b> (.AppImage). Кнопка появляется, когда сборка опубликована.</li>
-<li>Windows: запустите установщик, права администратора не нужны. macOS: перетащите приложение в «Программы». Linux: сделайте файл исполняемым и запустите.</li>
-<li>При первом запуске Windows может показать SmartScreen. Пока установщик не подписан сертификатом, выберите «Подробнее → Выполнить всё равно» и проверьте файл по контрольной сумме.</li>
-</ul>
-</div></details>
-<details class="help-block"><summary>Зачем нужны разрешения устройства</summary>
-<div class="help-content">
-<ul>
-<li><b>Синхронизация библиотеки</b> — разрешено ли приложению обмениваться каталогом, читателями и выдачами с сайтом. Выключено — данные остаются только на компьютере, сверки в приложении работают как обычно.</li>
-<li>Переключатель есть и в приложении (Настройки), и на этой странице. Приложение применяет изменение при следующей связи, а на странице видно, ждёт ли оно подтверждения.</li>
-<li><b>Отключить устройство</b> — приложение выходит из аккаунта и удаляет сессию с этого компьютера. Чтобы вернуть доступ, войдите в аккаунт в приложении заново.</li>
-</ul>
-</div></details>
-<details class="help-block"><summary>Где хранятся данные</summary>
-<div class="help-content">
-<ul>
-<li>Windows: %APPDATA%\\PomoshchnikBibliotekarya</li>
-<li>macOS: ~/Library/Application Support/PomoshchnikBibliotekarya</li>
-<li>Linux: ~/.config/PomoshchnikBibliotekarya</li>
-</ul>
-<p>Перечень ФСЭМ и каталог не покидают компьютер, если не включена синхронизация.</p>
-</div></details>
-<details class="help-block"><summary>Устройство не появилось в списке</summary>
-<div class="help-content">
-<p>Устройство регистрируется при входе в аккаунт внутри приложения. Войдите в приложении под тем же логином, подождите до минуты и обновите страницу. Список показывает устройства за последние 30 дней.</p>
-</div></details>
-'''
-    },
-    'fsem_poisk': {
-        'title': 'Поиск по ФСЭМ',
-        'subtitle': 'Как искать свою книгу в перечне и что означают фильтры.',
-        'body': '''
-<details class="help-block" open><summary>Как искать</summary>
-<div class="help-content">
-<ul>
-<li>Введите название или автора — достаточно части слов, регистр и «ё/е» не важны.</li>
-<li><b>Тип материала</b> — книга, брошюра, видео, статьи и другие категории перечня.</li>
-<li><b>Год решения</b> — год первого судебного решения в записи.</li>
-<li>Результаты показываются по 40, далее кнопка «Показать ещё».</li>
-</ul>
-<p class="help-highlight">Совпадение по словам не заменяет юридическое заключение: проверяйте саму запись перечня.</p>
-</div></details>
-<details class="help-block"><summary>Чем это отличается от сверки</summary>
-<div class="help-content">
-<p>Здесь вы ищете руками по перечню. Сверка в разделе «Сверка» проверяет весь файл или каталог сразу и готовит отчёт и акт.</p>
-</div></details>
-'''
-    },
-    'library': {
-        'title': 'Библиотека',
-        'subtitle': 'Учёт фонда, читателей и выдачи, проверка каталога с перечнем ФСЭМ.',
-        'body': '''
-<details class="help-block" open><summary>Из чего состоит библиотека</summary>
-<div class="help-content">
-<ul>
-<li><b>Книги</b> — добавление вручную и импорт из Excel, Word, PDF, TXT. Свои колонки, поиск, фильтры, экспорт.</li>
-<li><b>Читатели</b> — контакты, история выдач, статистика по карточке.</li>
-<li><b>Выдача</b> — выдача и возврат с датой, просрочки подсвечиваются.</li>
-</ul>
-</div></details>
-<details class="help-block"><summary>Как проверить каталог</summary>
-<div class="help-content">
-<p>На вкладке «Книги» нажмите «Сверить фонд библиотеки с ФСЭМ»: каталог уходит в сверку целиком, статус сохраняется в карточке книги и в истории сверок. Отдельного пункта меню для этого нет — сверка запускается здесь.</p>
-</div></details>
-'''
-    },
-}
+            },
+        }
         save_users(users)
         del verification_codes[email]
     _open_session(username, users)
@@ -34878,6 +34815,20 @@ def _valid_invoice_inn(value):
     first = sum(a * b for a, b in zip(digits, (7, 2, 4, 10, 3, 5, 9, 4, 6, 8))) % 11 % 10
     second = sum(a * b for a, b in zip(digits, (3, 7, 2, 4, 10, 3, 5, 9, 4, 6, 8))) % 11 % 10
     return first == digits[10] and second == digits[11]
+
+
+def _valid_contact_email(value):
+    return (isinstance(value, str) and len(value) <= 254 and '..' not in value
+            and bool(re.fullmatch(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}', value)))
+
+
+def _valid_invoice_phone(value):
+    if not isinstance(value, str) or not re.fullmatch(r'\+?[\d\s()\-]+', value):
+        return False
+    digits = re.sub(r'\D', '', value)
+    if len(digits) == 11 and digits.startswith('8'):
+        digits = '7' + digits[1:]
+    return bool(re.fullmatch(r'7\d{10}', digits))
 
 
 
@@ -35252,15 +35203,25 @@ def api_invoice_request():
         return jsonify({'success': False, 'error': 'Неизвестный тариф'}), 400
 
     org = (data.get('org') or data.get('organization') or '').strip()[:200]
-    inn = re.sub(r'\D', '', str(data.get('inn') or ''))[:12]
+    inn = str(data.get('inn') or '').strip()
     phone = (data.get('phone') or '').strip()[:40]
     email = (data.get('email') or '').strip()[:200]
     comment = (data.get('comment') or '').strip()[:500]
     payer = (data.get('payer') or 'org').strip()
-    if not email or '@' not in email:
-        return jsonify({'success': False, 'error': 'Укажите e-mail для счёта'}), 400
-    if payer != 'person' and not org:
-        return jsonify({'success': False, 'error': 'Укажите название организации'}), 400
+    if payer not in ('person', 'org'):
+        return jsonify({'success': False, 'error': 'Неизвестный тип плательщика'}), 400
+    if len(org) < 4 or len(org.split()) < 2 or not re.search(r'[A-Za-zА-Яа-яЁё]{3}', org):
+        return jsonify({'success': False, 'error': 'Укажите полное название организации или ФИО ИП'}), 400
+    if payer == 'org' and not _valid_invoice_inn(inn):
+        return jsonify({'success': False, 'error': 'Проверьте ИНН и контрольное число'}), 400
+    if not _valid_invoice_phone(phone):
+        return jsonify({'success': False, 'error': 'Укажите телефон в формате +7 900 000-00-00'}), 400
+    if not _valid_contact_email(email):
+        return jsonify({'success': False, 'error': 'Проверьте e-mail для счёта'}), 400
+    allowed, wait = check_rate_limit(email, 'invoice')
+    if not allowed:
+        return jsonify({'success': False, 'error': f'Подождите {wait} сек. перед новой заявкой'}), 429
+    register_rate_hit(email, 'invoice')
 
     user = session.get('user') if check_auth_soft() else None
     price = float(plan.get('price') or 0)
@@ -35293,17 +35254,18 @@ def api_invoice_request():
                     '<p style="color:#666;font-size:12px">Ссылка сохранена в истории платежей аккаунта.</p>'
                     '</body></html>'
                 ) % (html_escape(BRAND_NAME), html_escape(desc), price, safe_url)
-                try:
-                    _send_email_async(
-                        email, 'Счёт на оплату — ' + BRAND_NAME, mail_html,
-                        body_plain='%s\nК оплате: %.2f ₽\n%s' % (desc, price, url))
-                except Exception:
-                    pass
+                email_sent = send_email(
+                    email, 'Счёт на оплату — ' + BRAND_NAME, mail_html,
+                    body_plain='%s\nК оплате: %.2f ₽\n%s' % (desc, price, url))
+                if email_sent:
+                    payments_core.update_order(order['id'], invoice_notified_at=datetime.now().isoformat())
                 add_log(user, 'auto_invoice', '%s %.0f → %s' % (plan_id, price, email))
                 return jsonify({
                     'success': True, 'auto': True, 'order_id': order['id'],
                     'redirect_url': url,
-                    'message': 'Счёт-ссылка создана и отправлена на e-mail.',
+                    'email_sent': email_sent,
+                    'message': ('Счёт-ссылка создана и отправлена на e-mail.' if email_sent
+                                else 'Счёт-ссылка создана. Письмо не отправилось; ссылка доступна здесь и в истории платежей.'),
                 })
         except Exception as e:
             log_error('[AUTO_INVOICE] %s' % e)
