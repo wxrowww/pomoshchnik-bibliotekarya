@@ -221,6 +221,8 @@
       document.getElementById('localVersion').textContent = versions.local;
       document.getElementById('onlineVersion').textContent = versions.online;
       document.getElementById('downloadUpdate').hidden = !versions.updateReady;
+      document.getElementById('downloadUpdate').textContent = versions.updateDownloaded
+        ? 'Установить обновление' : 'Загрузить обновление';
     });
     api.onTheme(theme => { if (!['green','dark','light'].includes(theme)) theme = 'green'; document.documentElement.dataset.theme = theme; document.getElementById('logo').src = `../../data/logo/themes/${theme}.png`; });
   </script>

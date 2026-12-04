@@ -1,6 +1,6 @@
 {
   "name": "pomoshchnik-bibliotekarya-desktop",
-  "version": "0.5.16",
+  "version": "0.5.17",
   "private": true,
   "description": "Локальная сверка фонда с ФСЭМ",
   "main": "main.cjs",

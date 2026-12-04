@@ -1,13 +1,13 @@
-const {app, BrowserWindow, WebContentsView, ipcMain, session, shell, Notification} = require('electron');
+const {app, BrowserWindow, WebContentsView, ipcMain, session, shell, Notification, dialog} = require('electron');
 const {spawn} = require('child_process');
 const {createServer} = require('net');
 const http = require('http');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const {randomUUID} = require('crypto');
-let autoUpdater = null;
-try { ({autoUpdater} = require('electron-updater')); } catch (error) { console.warn('[updater] electron-updater unavailable:', error.message); }
+const {randomUUID, createHash} = require('crypto');
+const {Readable} = require('stream');
+const {pipeline} = require('stream/promises');
 const ROOT = process.platform === 'darwin' && app.isPackaged
   ? path.resolve(__dirname, '..') : path.resolve(__dirname, '../..');
 function requestedSite(argv) {
@@ -32,7 +32,9 @@ if (!app.isPackaged && process.env.FSEM_PREVIEW_USERDATA)
 const BACKEND_EXE = path.join(ROOT, 'desktop_app/backend_bin',
   process.platform === 'win32' ? 'FSEMBackend.exe' : 'FSEMBackend');
 const DESKTOP_VERSION = require('./package.json').version;
-const RELEASE_PLATFORM = {win32: 'windows', darwin: 'macos', linux: 'linux'}[process.platform] || 'linux';
+const RELEASE_PLATFORM = process.platform === 'darwin'
+  ? (process.arch === 'arm64' ? 'macos-arm' : 'macos-intel')
+  : ({win32: 'windows', linux: 'linux'}[process.platform] || 'linux');
 const BAR_HEIGHT = 48;
 const desktopSiteCSS = `
   /* The site and desktop app use the same page markup and layout. */
@@ -53,6 +55,9 @@ let mode = 'local';
 let currentTheme = 'green';
 let currentStatus = '';
 let versionInfo = {desktop: DESKTOP_VERSION, local: 'загрузка…', online: 'не проверено', updateReady: false, onlineCompatible: false};
+let updatePackage = null;
+let updatePromise = null;
+let updatePromptedVersion = '';
 let permissionRevision = 0;
 
 function newerVersion(candidate, installed) {
@@ -403,10 +408,84 @@ async function refreshVersions() {
     onlineCompatible: false,
     latest: online.status === 'fulfilled' && typeof online.value === 'object' ? online.value.desktop_version : null,
     updateReady: online.status === 'fulfilled' && typeof online.value === 'object'
-      && online.value.desktop_download_ready && newerVersion(online.value.desktop_version, DESKTOP_VERSION)
+      && online.value.desktop_download_ready && newerVersion(online.value.desktop_version, DESKTOP_VERSION),
+    updateUrl: online.status === 'fulfilled' && typeof online.value === 'object' ? online.value.download_url : '',
+    updateSha256: online.status === 'fulfilled' && typeof online.value === 'object' ? online.value.sha256 : ''
   };
   for (const target of [window, settingsWindow])
     if (target && !target.isDestroyed()) target.webContents.send('desktop-versions', versionInfo);
+  if (app.isPackaged && versionInfo.updateReady && versionInfo.updateUrl && versionInfo.updateSha256)
+    downloadDesktopUpdate().catch(error => setStatus('Не удалось загрузить обновление: ' + error.message));
+}
+
+async function fileSha256(file) {
+  const hash = createHash('sha256');
+  for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+async function installDesktopUpdate() {
+  if (!updatePackage || !fs.existsSync(updatePackage.path)) return;
+  if (process.platform === 'win32') {
+    spawn(updatePackage.path, [], {detached: true, stdio: 'ignore'}).unref();
+    app.quit();
+  } else if (process.platform === 'darwin') {
+    const error = await shell.openPath(updatePackage.path);
+    if (error) throw new Error(error);
+    setStatus('Откройте образ и перенесите приложение в «Программы».');
+  } else {
+    fs.chmodSync(updatePackage.path, 0o755);
+    shell.showItemInFolder(updatePackage.path);
+    setStatus('Новая AppImage готова. Запустите её из открытой папки.');
+  }
+}
+
+async function downloadDesktopUpdate() {
+  if (updatePromise) return updatePromise;
+  const info = {...versionInfo};
+  if (!info.updateReady) return;
+  if (updatePackage && updatePackage.version === info.latest) return;
+  if (!/^[a-f0-9]{64}$/i.test(info.updateSha256 || '')) throw new Error('Нет контрольной суммы');
+  const url = new URL(info.updateUrl, ONLINE);
+  if (url.origin !== ONLINE) throw new Error('Недопустимый адрес обновления');
+  updatePromise = (async () => {
+    const folder = path.join(app.getPath('userData'), 'updates');
+    fs.mkdirSync(folder, {recursive: true});
+    const ext = process.platform === 'win32' ? '.exe' : process.platform === 'darwin' ? '.dmg' : '.AppImage';
+    const file = path.join(folder, 'Pomoshchnik-bibliotekarya-' + info.latest + ext);
+    if (!fs.existsSync(file) || await fileSha256(file) !== info.updateSha256.toLowerCase()) {
+      const tmp = file + '.part';
+      setStatus('Загружаем обновление приложения ' + info.latest + '…');
+      try {
+        const response = await fetch(url, {signal: AbortSignal.timeout(15 * 60 * 1000)});
+        if (!response.ok || !response.body) throw new Error('HTTP ' + response.status);
+        await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(tmp));
+        if (await fileSha256(tmp) !== info.updateSha256.toLowerCase())
+          throw new Error('Контрольная сумма не совпала');
+        if (fs.existsSync(file)) fs.unlinkSync(file);
+        fs.renameSync(tmp, file);
+      } catch (error) {
+        if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+        throw error;
+      }
+    }
+    updatePackage = {version: info.latest, path: file};
+    setStatus('Обновление ' + info.latest + ' готово к установке.');
+    versionInfo.updateDownloaded = true;
+    if (settingsWindow && !settingsWindow.isDestroyed())
+      settingsWindow.webContents.send('desktop-versions', versionInfo);
+    if (updatePromptedVersion !== info.latest && window && !window.isDestroyed()) {
+      updatePromptedVersion = info.latest;
+      const action = process.platform === 'win32' ? 'Установить' : 'Открыть файл';
+      const choice = await dialog.showMessageBox(window, {
+        type: 'info', title: 'Обновление приложения',
+        message: 'Версия ' + info.latest + ' загружена и проверена.',
+        buttons: [action, 'Позже'], defaultId: 0, cancelId: 1
+      });
+      if (choice.response === 0) await installDesktopUpdate();
+    }
+  })().finally(() => { updatePromise = null; });
+  return updatePromise;
 }
 
 function freePort() {
@@ -771,7 +850,10 @@ ipcMain.handle('desktop-logout', async () => {
   ipcMain.on('desktop-settings-close', () => { if (settingsWindow) settingsWindow.close(); });
   ipcMain.on('desktop-check-versions', () => refreshVersions().catch(() => {}));
   ipcMain.on('desktop-download-update', () => {
-    if (versionInfo.updateReady) shell.openExternal(ONLINE + '/desktop/download?platform=' + RELEASE_PLATFORM);
+    if (updatePackage && updatePackage.version === versionInfo.latest)
+      installDesktopUpdate().catch(error => setStatus('Не удалось открыть обновление: ' + error.message));
+    else if (versionInfo.updateReady)
+      downloadDesktopUpdate().catch(error => setStatus('Не удалось загрузить обновление: ' + error.message));
   });
   ipcMain.on('desktop-mode', (_event, selected) => {
     if (!['local', 'online'].includes(selected)) return;
@@ -807,7 +889,8 @@ ipcMain.handle('desktop-unlink-site', async () => {
   return true;
 });
 const REMOTE_ALLOWED = new Set(['/api/desktop/devices', '/api/desktop/revoke', '/api/desktop/task',
-  '/api/desktop/permissions', '/api/profile/sessions', '/api/profile/session_close']);
+  '/api/desktop/permissions', '/api/desktop/browser_access', '/api/profile/sessions',
+  '/api/profile/session_close', '/api/profile/session_permission']);
 async function remoteTarget() {
   if (!(await linkedAccountsMatch().catch(() => false))) return null;
   const cookies = await session.defaultSession.cookies.get({url: ONLINE}).catch(() => []);
@@ -866,19 +949,8 @@ app.on('before-quit', () => { if (server && !server.killed) server.kill(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
 function setupAutoUpdater() {
-  if (!app.isPackaged || !autoUpdater) return;
-  autoUpdater.autoDownload = false;
-  autoUpdater.autoInstallOnAppQuit = true;
-  autoUpdater.allowPrerelease = false;
-  autoUpdater.on('update-available', info => {
-    setStatus(`Доступно обновление приложения ${info.version}`);
-    shell.openExternal(ONLINE + '/desktop/download?platform=' + RELEASE_PLATFORM);
-  });
-  autoUpdater.on('update-not-available', () => setStatus('Установлено актуальное приложение'));
-  autoUpdater.on('download-progress', progress => { updateDownloadProgress = progress; });
-  autoUpdater.on('error', error => setStatus(`Автообновление недоступно: ${error.message}`));
-  autoUpdater.checkForUpdates().catch(() => {});
-  setInterval(() => autoUpdater.checkForUpdates().catch(() => {}), 30 * 60 * 1000);
+  if (!app.isPackaged) return;
+  setInterval(() => refreshVersions().catch(() => {}), 30 * 60 * 1000);
 }
 app.whenReady().then(() => {
   setupAutoUpdater();

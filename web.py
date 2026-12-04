@@ -110,7 +110,7 @@ from io import BytesIO
 from html import escape as html_escape
 
 WEB_VERSION = '24.8'
-DESKTOP_RELEASE_VERSION = '0.5.16'
+DESKTOP_RELEASE_VERSION = '0.5.17'
 
 from flask import Flask, render_template_string, jsonify, request, session, redirect, url_for, send_file, Response, stream_with_context
 from flask_socketio import SocketIO, emit, join_room, leave_room
@@ -9077,7 +9077,7 @@ body.sb-collapsed .nav-link.desktop-download-link .app-new-badge{display:inline-
 .nav-sidebar .nav-brand .theme-logo{width:28px;height:28px}
 .nav-sidebar .nav-section.nav-top{padding:7px 8px;gap:2px}
 .nav-sidebar .nav-link{min-height:38px;padding:7px 11px;gap:10px;font-size:14px;line-height:1.2;box-sizing:border-box}
-.nav-sidebar .nav-link svg{width:19px;height:19px}
+.nav-sidebar .nav-link svg{width:22px;height:22px}
 .nav-sidebar .sb-title{padding:0 10px 3px;font-size:10px}
 .nav-sidebar .nav-spacer{min-height:0}
 .nav-sidebar .nav-tariff-info{padding:7px 9px;margin:3px 8px 4px;font-size:11.5px;line-height:1.35}
@@ -9089,29 +9089,29 @@ body.sb-collapsed .nav-link.desktop-download-link .app-new-badge{display:inline-
   body.sb-collapsed .nav-sidebar .nav-brand-row{min-height:0;padding:7px 0}
   body.sb-collapsed .nav-sidebar .sb-collapse-btn{margin:3px auto 0}
   body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn){min-height:38px;padding:7px 0;margin:0 6px}
-  body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn) svg{width:20px;height:20px}
+  body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn) svg{width:23px;height:23px}
   body.sb-collapsed .nav-sidebar .nav-section.nav-bottom{padding:5px 0 8px!important}
   body.sb-collapsed .nav-sidebar .sb-acc-btn{height:42px!important;min-height:42px!important}
 }
 @media(max-height:700px){
   .nav-sidebar .nav-brand-row{min-height:46px;padding-top:6px;padding-bottom:6px}
   .nav-sidebar .nav-link{min-height:35px;padding-top:6px;padding-bottom:6px;font-size:13.5px}
-  .nav-sidebar .nav-link svg{width:18px;height:18px}
+  .nav-sidebar .nav-link svg{width:20px;height:20px}
   .nav-sidebar .nav-section.nav-top{padding-top:5px;padding-bottom:5px;gap:1px}
   .nav-sidebar .nav-tariff-info{padding:5px 8px;line-height:1.25}
   .nav-sidebar .sb-acc-btn{min-height:37px!important;padding-top:6px!important;padding-bottom:6px!important}
   body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn){min-height:34px;padding-top:6px;padding-bottom:6px}
-  body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn) svg{width:19px;height:19px}
+  body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn) svg{width:21px;height:21px}
 }
 @media(max-height:560px){
   .nav-sidebar .nav-brand-row{min-height:42px;padding-top:4px;padding-bottom:4px}
   .nav-sidebar .nav-link{min-height:31px;padding-top:4px;padding-bottom:4px;font-size:13.5px}
-  .nav-sidebar .nav-link svg{width:18px;height:18px}
+  .nav-sidebar .nav-link svg{width:19px;height:19px}
   .nav-sidebar .nav-section.nav-top{padding-top:3px;padding-bottom:3px}
   .nav-sidebar .nav-tariff-info{padding:4px 7px;line-height:1.2}
   .nav-sidebar .sb-acc-btn{min-height:34px!important;padding-top:4px!important;padding-bottom:4px!important}
   body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn){min-height:30px;padding-top:4px;padding-bottom:4px}
-  body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn) svg{width:18px;height:18px}
+  body.sb-collapsed .nav-sidebar .nav-link:not(.sb-acc-btn) svg{width:20px;height:20px}
 }
 @media(min-width:901px) and (max-height:500px){
   body.sb-collapsed .nav-sidebar .nav-brand-row{padding:3px 0}
@@ -10263,7 +10263,7 @@ def _sidebar_html(active=''):
 <nav class="nav-section nav-bottom">
 <div class="sb-acc-wrap" id="sbAccWrap">
   <button type="button" class="nav-link sb-acc-btn" id="sbAccBtn" data-tip="Аккаунт" aria-haspopup="true" aria-expanded="false">
-    <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 016-6h4a6 6 0 016 6v1"/></svg>
+    <svg viewBox="0 0 24 24"><path d="M12 2l8 3v6c0 5-3.4 8.6-8 11-4.6-2.4-8-6-8-11V5z"/><circle cx="12" cy="9" r="2"/><path d="M8.5 16c.4-1.6 1.7-2.5 3.5-2.5s3.1.9 3.5 2.5"/></svg>
     <span>Аккаунт</span>
     <svg class="sb-acc-chev" viewBox="0 0 24 24" width="16" height="16"><polyline points="6 9 12 15 18 9"/></svg>
   </button>
@@ -27966,6 +27966,7 @@ __THIS_DEVICE__
 <button class="dm-mini" type="button" id="sessCloseAll" disabled>Завершить остальные</button></div>
 <p>Где аккаунт открыт в браузере. Приложения показаны отдельно выше.</p>
 <div id="sessions" class="acct-list"><div class="acct-empty">Загружаем…</div></div>
+<p class="dm-hint" id="sessionHint" role="status"></p>
 </section>
 
 <section class="dm-card">
@@ -27980,9 +27981,11 @@ __THIS_DEVICE__
 </section>
 </main>''' + _SIDEBAR_JS + '''<script>
 const hint=document.getElementById('deviceHint');
+const sessionHint=document.getElementById('sessionHint');
 const bridge=window.multitoolDevice;
 const LATEST='__LATEST__';
 function say(text){hint.textContent=text||''}
+function saySession(text){if(sessionHint)sessionHint.textContent=text||''}
 async function apiGet(url){
   if(bridge&&bridge.remote){const r=await bridge.remote(url,'GET');if(!r.ok)throw new Error(r.error||('HTTP '+r.status));return r.data}
   const resp=await fetch(url);if(!resp.ok)throw new Error('HTTP '+resp.status);return resp.json();
@@ -28125,9 +28128,9 @@ function sessionRow(row){
       box.onchange=async function(){box.disabled=true;
         const {ok,data}=await saveAccess(bridge?'/api/desktop/permissions':'/api/profile/session_permission',
           bridge?{session_sid:row.sid,session_checks:box.checked}:{sid:row.sid,checks:box.checked});
-        box.disabled=false;if(!ok){say(data.error||'Не удалось сохранить разрешение.');box.checked=!box.checked;return}
+        box.disabled=false;if(!ok){saySession(data.error||'Не удалось сохранить разрешение.');box.checked=!box.checked;return}
         row.checks=box.checked;
-        say(box.checked?'Сверка из этого браузера разрешена.':'Сверка из этого браузера запрещена.');
+        saySession(box.checked?'Сверка из этого браузера разрешена.':'Сверка из этого браузера запрещена.');
       };
       wrap.append(box,document.createTextNode(pair[1]));perms.append(wrap);
     });
@@ -28140,7 +28143,7 @@ function sessionRow(row){
     close.onclick=function(){
       siteConfirm('Завершить эту сессию? Устройство потребует войти заново.',async function(){
         const {ok,data}=await apiPost('/api/profile/session_close',{sid:row.sid});
-        if(!ok){say(data.error||'Не удалось завершить сессию.');return}
+        if(!ok){saySession(data.error||'Не удалось завершить сессию.');return}
         refreshSessions();
       },'Завершение сессии','Завершить','Отмена','danger');
     };
@@ -28227,7 +28230,7 @@ async function refreshSessions(){
           const {ok}=await apiPost('/api/profile/session_close',{sid:row.sid});
           if(ok)done++;
         }
-        say(done?'Завершено сеансов: '+done+'.':'Не удалось завершить сеансы.');
+        saySession(done?'Завершено сеансов: '+done+'.':'Не удалось завершить сеансы.');
         refreshSessions();
       },'Завершение сеансов','Завершить','Отмена','danger');
   };
@@ -38373,6 +38376,8 @@ def api_desktop_version():
         return jsonify({'error': 'Неизвестная платформа'}), 400
     release = files[platform]
     ready = os.path.isfile(release) or platform in _DESKTOP_REMOTE_FILES or platform == 'macos'
+    checksum = (_DESKTOP_REMOTE_FILES[platform][2] if platform in _DESKTOP_REMOTE_FILES
+                else _file_sha256(release) if ready and platform != 'macos' else '')
     size = ''
     try:
         if platform in _DESKTOP_REMOTE_FILES:
@@ -38390,6 +38395,7 @@ def api_desktop_version():
         'platform': platform,
         'download_url': ('/desktop/download' if platform == 'macos' else '/desktop/download/file?platform=' + platform) if ready else '',
         'size': size,
+        'sha256': checksum,
     })
 
 
