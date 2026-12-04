@@ -27782,15 +27782,15 @@ def desktop_page():
     DOWNLOAD_SECTION_HTML = download_section
     preferences_section = '''<section class="dm-card" id="dmPreferences">
 <h2>Место работы по умолчанию</h2>
-<p>Эти настройки подставляются при открытии страниц сверки и библиотеки на сайте. Для конкретной задачи место можно поменять прямо на её странице.</p>
+<p>Выберите, где открывать сверку и библиотеку. В каждой задаче выбор можно изменить.</p>
 <div class="dm-route-grid">
-  <div class="dm-route"><b>Сверка</b><p>На сайте или в приложении на этом компьютере. Файл выбирается уже после перехода.</p>
+  <div class="dm-route"><b>Сверка</b>
     <div class="dm-route-choices" data-pref="checks"><button type="button" data-value="service">Сайт</button><button type="button" data-value="app">Компьютер</button></div></div>
-  <div class="dm-route"><b>Библиотека</b><p>Библиотеки сайта и приложения отдельные. Для обмена включите разрешение устройства.</p>
+  <div class="dm-route"><b>Библиотека</b>
     <div class="dm-route-choices" data-pref="data"><button type="button" data-value="service">Сайт</button><button type="button" data-value="app">Компьютер</button></div></div>
 </div>
-<div class="dm-route" style="margin-top:12px"><b>Компьютер для сверки библиотеки</b>
-  <p>Когда на странице библиотеки выбрано «Приложение», задание получит этот компьютер. Он должен быть в сети; разрешение на сверки с сайта включается ниже.</p>
+<div class="dm-route dm-device-route"><div><b>Компьютер для сверки библиотеки</b>
+  <p>Должен быть в сети с разрешением на сверку.</p></div>
   <select id="dmDefaultDevice" aria-label="Компьютер по умолчанию"><option value="">Выберите компьютер</option></select>
 </div>
 <p class="dm-hint" id="dmPrefStatus" role="status"></p>
@@ -27846,6 +27846,19 @@ def desktop_page():
 .dm-route-choices button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--bg-0)}
 .dm-route-go{display:inline-flex;margin-top:12px;color:var(--accent);font-size:12px;font-weight:700;text-decoration:none}
 .dm-route select{display:block;width:100%;min-width:0;padding:10px 12px;border-radius:9px;background:var(--bg-0);color:var(--fg-0);border:1px solid var(--line-strong);font:inherit;appearance:none;background-image:none}
+#dmPreferences{padding:17px 20px}
+#dmPreferences h2{margin:0 0 5px}
+#dmPreferences>p:not(.dm-hint){margin:0;color:var(--fg-2);font-size:13px;line-height:1.45}
+#dmPreferences .dm-route-grid{gap:9px;margin-top:12px}
+#dmPreferences .dm-route{padding:11px 13px}
+#dmPreferences .dm-route b{margin-bottom:8px}
+#dmPreferences .dm-route-choices button{padding:7px 12px;font-size:13px}
+#dmPreferences .dm-device-route{margin-top:9px;display:grid;grid-template-columns:minmax(0,1fr) minmax(190px,260px);gap:10px;align-items:center}
+#dmPreferences .dm-device-route b{margin:0 0 3px}
+#dmPreferences .dm-device-route p{margin:0}
+#dmPreferences .dm-device-route select{padding:8px 10px;font-size:13px}
+#dmPreferences .dm-hint:empty{display:none}
+@media(max-width:620px){ #dmPreferences .dm-device-route{grid-template-columns:1fr} #dmPreferences{padding:15px}}
 .dm-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .dm-head h2{margin:0}
 .dm-mini{background:transparent;border:1px solid var(--line-strong);color:var(--fg-1);font:inherit;
