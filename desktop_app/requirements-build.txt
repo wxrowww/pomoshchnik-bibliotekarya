@@ -12,3 +12,4 @@ requests>=2.32
 python-docx>=1.1
 wasmtime>=20
 PyInstaller>=6.0
+Pillow>=10.0
