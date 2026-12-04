@@ -27615,8 +27615,17 @@ def _desktop_release_files():
     return {
         'windows': os.path.join(folder, f'Pomoshchnik-bibliotekarya-Online-Setup-{version}.exe'),
         'macos': '',
-        'linux': '',
+        'macos-arm': _DESKTOP_REMOTE_FILES['macos-arm'][0],
+        'macos-intel': _DESKTOP_REMOTE_FILES['macos-intel'][0],
+        'linux': _DESKTOP_REMOTE_FILES['linux'][0],
     }
+
+
+_DESKTOP_REMOTE_FILES = {
+    'macos-arm': ('https://github.com/wxrowww/pomoshchnik-bibliotekarya/releases/download/desktop-0.5.15-crossplatform-2/Pomoshchnik-bibliotekarya-AppleSilicon.dmg', '129 МБ', '32e3cabd8ee849e99916b8b91e3b9465645fb851674539cb6b12efea83911825'),
+    'macos-intel': ('https://github.com/wxrowww/pomoshchnik-bibliotekarya/releases/download/desktop-0.5.15-crossplatform-2/Pomoshchnik-bibliotekarya-Intel.dmg', '133 МБ', '81421dffc7d664e790bb5492e7e1917add72f04508a139c6a56b30ee01540021'),
+    'linux': ('https://github.com/wxrowww/pomoshchnik-bibliotekarya/releases/download/desktop-0.5.15-crossplatform-2/Pomoshchnik-bibliotekarya-0.5.15.AppImage', '154 МБ', '13e7e3f178eb7d4c7027d17347ffd5de986d8373d0b3359bcecdaee01357ae05'),
+}
 
 
 _sha_cache = {}
@@ -27705,15 +27714,17 @@ def desktop_page():
     for key, title, kind, note in (
             ('windows', 'Windows', 'Загрузчик .exe',
              'Windows 10 и 11. Скачивает полный установщик из GitHub, проверяет файл и запускает установку.'),
-            ('macos', 'macOS', 'Образ .dmg',
+            ('macos-arm', 'macOS Apple Silicon', 'Образ .dmg',
+             'Для Mac с процессором Apple M1 и новее.'),
+            ('macos-intel', 'macOS Intel', 'Образ .dmg',
              'macOS 12 и новее. Перетащите «Помощник библиотекаря» в папку «Программы».'),
             ('linux', 'Linux', 'AppImage',
              'Сделайте файл исполняемым и запустите — установка не нужна.')):
         path = files[key]
-        if os.path.isfile(path):
-            size = _human_size(path)
+        if os.path.isfile(path) or key in _DESKTOP_REMOTE_FILES:
+            size = _DESKTOP_REMOTE_FILES[key][1] if key in _DESKTOP_REMOTE_FILES else _human_size(path)
             meta = f'Версия {DESKTOP_RELEASE_VERSION}' + (f' · {size}' if size else '')
-            sha = _file_sha256(path)
+            sha = _DESKTOP_REMOTE_FILES[key][2] if key in _DESKTOP_REMOTE_FILES else _file_sha256(path)
             sumline = (f'<div class="dm-sum">SHA-256: <code>{sha}</code></div>' if sha else '')
             button = f'<a href="/desktop/download/file?platform={key}">Скачать для {title}</a>'
         else:
@@ -28376,15 +28387,17 @@ def desktop_download_page():
     for key, title, kind, note in (
             ('windows', 'Windows', 'Загрузчик .exe',
              'Windows 10 и 11. Скачивает полный установщик из GitHub, проверяет файл и запускает установку.'),
-            ('macos', 'macOS', 'Образ .dmg',
+            ('macos-arm', 'macOS Apple Silicon', 'Образ .dmg',
+             'Для Mac с процессором Apple M1 и новее.'),
+            ('macos-intel', 'macOS Intel', 'Образ .dmg',
              'macOS 12 и новее. Перетащите «Помощник библиотекаря» в папку «Программы».'),
             ('linux', 'Linux', 'AppImage',
              'Сделайте файл исполняемым и запустите — установка не нужна.')):
         path = files[key]
-        if os.path.isfile(path):
-            size = _human_size(path)
+        if os.path.isfile(path) or key in _DESKTOP_REMOTE_FILES:
+            size = _DESKTOP_REMOTE_FILES[key][1] if key in _DESKTOP_REMOTE_FILES else _human_size(path)
             meta = f'Версия {DESKTOP_RELEASE_VERSION}' + (f' · {size}' if size else '')
-            sha = _file_sha256(path)
+            sha = _DESKTOP_REMOTE_FILES[key][2] if key in _DESKTOP_REMOTE_FILES else _file_sha256(path)
             sumline = f'<div class="sum">SHA-256: {sha}</div>' if sha else ''
             button = f'<a class="dl-btn" href="/desktop/download/file?platform={key}">Скачать для {title}</a>'
         else:
@@ -28399,6 +28412,8 @@ def desktop_download_page():
 def desktop_download():
     files = _desktop_release_files()
     platform = (request.args.get('platform') or 'windows').lower()
+    if platform in _DESKTOP_REMOTE_FILES:
+        return redirect(_DESKTOP_REMOTE_FILES[platform][0], code=302)
     path = files.get(platform)
     if not path or not os.path.isfile(path):
         return 'Сборка ещё не опубликована', 404
@@ -38135,10 +38150,12 @@ def api_desktop_version():
     if platform not in files:
         return jsonify({'error': 'Неизвестная платформа'}), 400
     release = files[platform]
-    ready = os.path.isfile(release)
+    ready = os.path.isfile(release) or platform in _DESKTOP_REMOTE_FILES or platform == 'macos'
     size = ''
     try:
-        if ready:
+        if platform in _DESKTOP_REMOTE_FILES:
+            size = _DESKTOP_REMOTE_FILES[platform][1]
+        elif ready and platform != 'macos':
             size = _human_size(release)
     except Exception:
         pass
@@ -38149,7 +38166,7 @@ def api_desktop_version():
         'desktop_sync': True,
         'desktop_bridge_version': 2,
         'platform': platform,
-        'download_url': ('/desktop/download/file?platform=' + platform) if ready else '',
+        'download_url': ('/desktop/download' if platform == 'macos' else '/desktop/download/file?platform=' + platform) if ready else '',
         'size': size,
     })
 
