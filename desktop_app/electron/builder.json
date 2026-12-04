@@ -14,8 +14,9 @@
     }
   },
   "nsis": {
-    "oneClick": true,
+    "oneClick": false,
     "perMachine": false,
+    "allowToChangeInstallationDirectory": true,
     "installerIcon": "app.ico",
     "uninstallerIcon": "app.ico",
     "createDesktopShortcut": true,

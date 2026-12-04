@@ -27758,7 +27758,24 @@ def desktop_page():
                         '</div>'
                         '<p id="dmUpdateStatus">Актуальная версия <b>' + DESKTOP_RELEASE_VERSION + '</b>. '
                         'Кнопка проверит вашу систему, скачает установщик и обновит список устройств.</p>'
-                        '<div class="dm-choice">__CARDS__</div>'
+                        '<div class="dm-picker"><label for="dmPlatform">Скачать для системы</label>'
+                        '<select id="dmPlatform"><option value="windows">Windows</option><option value="macos">macOS — выберите процессор</option>'
+                        '<option value="macos-arm">macOS Apple Silicon</option><option value="macos-intel">macOS Intel</option>'
+                        '<option value="linux">Linux</option></select>'
+                        '<a class="dm-picker-btn" id="dmPlatformDownload" href="/desktop/download/file?platform=windows">Скачать для Windows</a>'
+                        '<small id="dmPlatformHint">Систему можно изменить вручную.</small></div>'
+                        '<details class="dm-all-builds"><summary>Все сборки и контрольные суммы</summary><div class="dm-choice">__CARDS__</div></details>'
+                        '<script>(function(){var s=document.getElementById("dmPlatform"),a=document.getElementById("dmPlatformDownload"),h=document.getElementById("dmPlatformHint");'
+                        'if(!s||!a)return;var names={windows:"Windows","macos-arm":"macOS Apple Silicon","macos-intel":"macOS Intel",linux:"Linux"};'
+                        'function paint(){var v=s.value;if(v==="macos"){a.removeAttribute("href");a.textContent="Выберите процессор Mac";h.textContent="Тип процессора: меню Apple → Об этом Mac.";return}'
+                        'a.href="/desktop/download/file?platform="+v;a.textContent="Скачать для "+names[v];h.textContent="Систему можно изменить вручную."}'
+                        'var ua=(navigator.userAgentData&&navigator.userAgentData.platform)||navigator.platform||navigator.userAgent||"";'
+                        'if(/win/i.test(ua))s.value="windows";else if(/mac/i.test(ua))s.value="macos";else if(/linux|x11/i.test(ua))s.value="linux";'
+                        's.addEventListener("change",paint);paint();'
+                        'if(s.value==="macos"&&navigator.userAgentData&&navigator.userAgentData.getHighEntropyValues)'
+                        'navigator.userAgentData.getHighEntropyValues(["architecture"]).then(function(d){var arch=String(d.architecture||"").toLowerCase();'
+                        'if(arch==="arm"||arch==="arm64")s.value="macos-arm";else if(arch==="x86"||arch==="x86_64")s.value="macos-intel";paint()}).catch(function(){});'
+                        '})();</script>'
                         '<div class="dm-actions"><a class="secondary" href="/profile">Аккаунт и доступ</a>'
                         '<a class="secondary" href="/info?ctx=desktop">Инструкции</a>'
                         '<a class="secondary" href="/faq">Вопросы и ответы</a></div></section>')
@@ -27789,6 +27806,18 @@ def desktop_page():
 .dm-actions a{display:inline-flex;align-items:center;justify-content:center;padding:11px 16px;border-radius:10px;background:var(--accent);color:var(--bg-0);font-weight:700;text-decoration:none}
 .dm-actions a.secondary{background:var(--bg-2);color:var(--fg-0);border:1px solid var(--line)}
 .dm-choice{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-top:16px}
+.dm-picker{display:grid;grid-template-columns:minmax(180px,1fr) auto;gap:8px 12px;align-items:end;margin:16px 0;
+  padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--bg-0)}
+.dm-picker label{grid-column:1/-1;font-weight:700;color:var(--fg-0);font-size:13px}
+.dm-picker select{min-height:44px;width:100%;padding:8px 12px;border:1px solid var(--line-strong);border-radius:10px;
+  background:var(--bg-1);color:var(--fg-0);font:inherit}
+.dm-picker-btn{min-height:44px;display:inline-flex;align-items:center;justify-content:center;padding:8px 16px;
+  border-radius:10px;background:var(--accent);color:#082114!important;font-weight:750;text-decoration:none}
+.dm-picker-btn:not([href]){opacity:.55;pointer-events:none}
+.dm-picker small{grid-column:1/-1;color:var(--fg-2)}
+.dm-all-builds{margin:0 0 16px;color:var(--fg-2)}
+.dm-all-builds summary{cursor:pointer;font-size:13px}
+@media(max-width:650px){.dm-picker{grid-template-columns:1fr}}
 .dm-opt{border:1px solid var(--line);border-radius:14px;padding:16px 18px;background:var(--bg-2)}
 .dm-opt b{display:block;font-size:15px;margin-bottom:4px}
 .dm-opt span{display:block;color:var(--fg-2);font-size:13px;line-height:1.55;margin-bottom:12px}
