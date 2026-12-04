@@ -53,6 +53,7 @@ let mode = 'local';
 let currentTheme = 'green';
 let currentStatus = '';
 let versionInfo = {desktop: DESKTOP_VERSION, local: 'загрузка…', online: 'не проверено', updateReady: false, onlineCompatible: false};
+let permissionRevision = 0;
 
 function newerVersion(candidate, installed) {
   const a = String(candidate || '').split('.').map(Number);
@@ -244,6 +245,7 @@ async function runRemoteCheck(task, origin) {
 }
 
 async function heartbeat(synced = false, localChange = false) {
+  const requestPermissionRevision = permissionRevision;
   await Promise.allSettled([ONLINE].map(async origin => {
     const cookies = await session.defaultSession.cookies.get({url: origin});
     if (!cookies.length) return;
@@ -289,7 +291,7 @@ async function heartbeat(synced = false, localChange = false) {
     // Задание сверки с сайта: выполняем на этом устройстве.
     // Разрешения, изменённые в аккаунте на сайте, применяются здесь.
     const remote = data && data.permissions;
-    if (remote && (remote.storage !== devicePermissions().storage
+    if (requestPermissionRevision === permissionRevision && remote && (remote.storage !== devicePermissions().storage
                    || remote.checks !== devicePermissions().checks)) {
       saveDevicePermissions(remote);
       if (settingsWindow && !settingsWindow.isDestroyed())
@@ -745,6 +747,7 @@ ipcMain.handle('desktop-logout', async () => {
 });
   ipcMain.handle('desktop-get-permissions', () => devicePermissions());
   ipcMain.handle('desktop-set-permissions', (_event, value) => {
+    permissionRevision++;
     const permissions = saveDevicePermissions(value || {});
     heartbeat(false, true).catch(() => {});
     return permissions;

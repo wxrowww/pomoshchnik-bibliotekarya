@@ -110,7 +110,7 @@ from io import BytesIO
 from html import escape as html_escape
 
 WEB_VERSION = '24.8'
-DESKTOP_RELEASE_VERSION = '0.5.15'
+DESKTOP_RELEASE_VERSION = '0.5.16'
 
 from flask import Flask, render_template_string, jsonify, request, session, redirect, url_for, send_file, Response, stream_with_context
 from flask_socketio import SocketIO, emit, join_room, leave_room
@@ -1333,6 +1333,16 @@ if PROXY_FIX_AVAILABLE and BEHIND_PROXY:
     print("[PROXY] ProxyFix включён")
 else:
     print("[PROXY] ProxyFix отключён")
+
+
+def _origin_allowed(origin):
+    """Проверка Origin с учётом HTTPS на локальном nginx."""
+    if not origin:
+        return True
+    scheme = request.headers.get('X-Forwarded-Proto', request.scheme).split(',')[0].strip().lower()
+    if scheme not in ('http', 'https'):
+        return False
+    return origin.rstrip('/') == f'{scheme}://{request.host}'.rstrip('/')
 
 
 @app.context_processor
@@ -24126,7 +24136,7 @@ PROFILE_HTML = '''<!DOCTYPE html>
 <div class="input-wrap"><input type="email" id="newEmail" value="{{ email }}"><button class="btn" id="btnUpdateEmail">Сохранить</button></div>
 </div>
 <div class="form-group"><label>Текущий пароль</label>
-<div class="input-wrap"><input type="password" id="emailPass" autocomplete="current-password" placeholder="Нужен для смены почты"></div>
+<div class="input-wrap"><input type="password" id="emailPass" autocomplete="new-password" data-lpignore="true" placeholder="Нужен для смены почты"></div>
 <div style="font-size:11.5px;color:var(--fg-3);margin-top:6px;line-height:1.5">Подтверждаем смену почты паролем — чтобы никто не мог перехватить аккаунт с чужой сессией.</div>
 </div>
 <div class="form-group"><label>Логин</label>
@@ -24305,15 +24315,15 @@ PROFILE_HTML = '''<!DOCTYPE html>
 
 <div class="card" data-pane="security">
 <h2>Смена пароля</h2>
-<div class="form-group"><label>Текущий пароль</label><div class="input-wrap"><input type="password" id="oldPass"></div></div>
-<div class="form-group"><label>Новый пароль</label><div class="input-wrap"><input type="password" id="newPass"></div>
+<div class="form-group"><label>Текущий пароль</label><div class="input-wrap"><input type="password" id="oldPass" autocomplete="new-password" data-lpignore="true"></div></div>
+<div class="form-group"><label>Новый пароль</label><div class="input-wrap"><input type="password" id="newPass" autocomplete="new-password"></div>
   <div class="pw-strength" id="pwStrengthBox">
     <div class="pw-strength-bar"><div class="fill"></div></div>
     <div class="pw-strength-label"><span>Надёжность:</span><span class="lvl">—</span></div>
     <div class="pw-strength-hints" id="pwHints"></div>
   </div>
 </div>
-<div class="form-group"><label>Повторите</label><div class="input-wrap"><input type="password" id="newPass2"></div></div>
+<div class="form-group"><label>Повторите</label><div class="input-wrap"><input type="password" id="newPass2" autocomplete="new-password"></div></div>
 <button class="btn btn-full" id="btnChangePassword">Сменить пароль</button>
 </div>
 
@@ -27678,7 +27688,7 @@ def api_desktop_preferences():
     if request.method == 'GET':
         return jsonify(_desktop_preferences_for(user))
     origin = request.headers.get('Origin')
-    if origin and origin.rstrip('/') != request.host_url.rstrip('/'):
+    if not _origin_allowed(origin):
         return jsonify({'error': 'Недопустимый источник'}), 403
     data = request.get_json(silent=True)
     if not isinstance(data, dict) or not data or set(data) - {'checks', 'data', 'device_id'}:
@@ -27913,6 +27923,13 @@ def desktop_page():
 .pill.warn{color:#ffb454;border-color:rgba(255,180,84,.45);background:rgba(255,180,84,.1)}
 .pill.me{color:#6bb0ff;border-color:rgba(107,176,255,.45);background:rgba(107,176,255,.1)}
 .acct-empty{padding:16px;border:1px dashed var(--line);border-radius:12px;color:var(--fg-3);font-size:13px}
+.acct-access-title{font-size:13px;font-weight:700;color:var(--fg-0);margin-top:16px}
+.acct-browser-list{display:grid;gap:7px;margin-top:8px}
+.acct-browser-access{display:flex;align-items:center;justify-content:space-between;gap:16px;
+  border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin-top:9px;cursor:pointer}
+.acct-browser-name{font-size:13px;font-weight:650;color:var(--fg-0)}
+.acct-browser-name small{display:block;color:var(--fg-3);font-size:11px;font-weight:400;margin-top:3px}
+.acct-browser-access input{width:18px;height:18px;accent-color:var(--accent);flex:none}
 .dm-switchlist{display:flex;flex-direction:column;margin-top:6px}
 .dm-sw{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:15px 0;border-top:1px solid var(--line);cursor:pointer}
 .dm-sw:first-child{border-top:0}
@@ -27976,6 +27993,13 @@ async function apiPost(url,body){
   return {ok:resp.ok,data:await resp.json().catch(()=>({}))};
 }
 function el(tag,cls,text){const node=document.createElement(tag);if(cls)node.className=cls;if(text!=null)node.textContent=text;return node}
+let savingAccess=0;
+async function saveAccess(url,body){
+  savingAccess++;
+  try{return await apiPost(url,body)}
+  catch(e){return {ok:false,data:{error:e.message||'Нет связи с сайтом'}}}
+  finally{savingAccess--}
+}
 function icon(name){
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
   svg.setAttribute('viewBox','0 0 24 24');
@@ -28021,9 +28045,46 @@ function deviceRow(device){
   [['storage','Синхронизация библиотеки'],['checks','Сверки с сайта']].forEach(function(pair){
     const wrap=el('label');const box=document.createElement('input');box.type='checkbox';
     box.checked=(device.permissions||{})[pair[0]]===true;
-    box.onchange=async function(){box.disabled=true;const ok=await savePermission(device.id,pair[0],box.checked);box.disabled=false;if(!ok)box.checked=!box.checked;else refreshDevices()};
+    box.onchange=async function(){
+      const next=box.checked;box.disabled=true;savingAccess++;
+      try{const ok=await savePermission(device.id,pair[0],next);if(!ok)box.checked=!next;else device.permissions[pair[0]]=next}
+      catch(e){box.checked=!next;say(e.message||'Нет связи с сайтом')}
+      finally{savingAccess--;box.disabled=false}
+    };
     wrap.append(box,document.createTextNode(pair[1]));perms.append(wrap);
   });
+  body.append(title,meta,perms);
+  if(bridge){
+    const heading=el('div','acct-access-title','Кто имеет сюда доступ');
+    const note=el('div','acct-meta','Разрешите каждому браузеру запускать сверку на этом компьютере.');
+    const list=el('div','acct-browser-list');
+    if(!browserRows.length)list.append(el('div','acct-meta','Войдите в аккаунт сайта через браузер, чтобы он появился здесь.'));
+    browserRows.forEach(function(row){
+      const label=el('label','acct-browser-access');
+      const info=el('span','acct-browser-name',row.label||'Браузер');
+      info.append(el('small','',row.current?'Этот сеанс':'Активность '+row.last_seen));
+      const box=document.createElement('input');box.type='checkbox';
+      box.checked=(device.browser_access||{})[row.sid]!==false;
+      box.setAttribute('aria-label','Разрешить доступ: '+(row.label||'Браузер'));
+      box.onchange=async function(){
+        box.disabled=true;
+        const {ok,data}=await saveAccess('/api/desktop/permissions',{id:device.id,browser_sid:row.sid,allow:box.checked});
+        box.disabled=false;
+        if(!ok){box.checked=!box.checked;say(data.error||'Не удалось сохранить доступ.');return}
+        device.browser_access=device.browser_access||{};device.browser_access[row.sid]=box.checked;
+        say('Доступ браузера сохранён.');
+      };
+      label.append(info,box);list.append(label);
+    });
+    body.append(heading,note,list);
+  }else if(device.this_browser_allowed!==undefined){
+    const status=el('div','acct-browser-access');
+    const info=el('span','acct-browser-name','Доступ из этого браузера');
+    info.append(el('small','', 'Настраивается в приложении на этом компьютере'));
+    status.append(info,el('span',device.this_browser_allowed===false?'pill warn':'pill on',
+      device.this_browser_allowed===false?'закрыт':'разрешён'));
+    body.append(status);
+  }
   const actions=el('div','acct-actions');
   const roleBtn=el('button','dm-mini', device.role==='owner' ? 'Сделать дополнительным' : 'Сделать основным');
   roleBtn.type='button';
@@ -28046,7 +28107,7 @@ function deviceRow(device){
     },'Отключение устройства','Отключить','Отмена','danger');
   };
   actions.append(off);
-  body.append(title,meta,perms,actions);
+  body.append(actions);
   return item;
 }
 function sessionRow(row){
@@ -28062,7 +28123,8 @@ function sessionRow(row){
       const wrap=el('label');const box=document.createElement('input');box.type='checkbox';
       box.checked=row.checks!==false;
       box.onchange=async function(){box.disabled=true;
-        const {ok,data}=await apiPost('/api/profile/session_permission',{sid:row.sid,checks:box.checked});
+        const {ok,data}=await saveAccess(bridge?'/api/desktop/permissions':'/api/profile/session_permission',
+          bridge?{session_sid:row.sid,session_checks:box.checked}:{sid:row.sid,checks:box.checked});
         box.disabled=false;if(!ok){say(data.error||'Не удалось сохранить разрешение.');box.checked=!box.checked;return}
         row.checks=box.checked;
         say(box.checked?'Сверка из этого браузера разрешена.':'Сверка из этого браузера запрещена.');
@@ -28100,11 +28162,13 @@ function setCount(id,count){
   if(node)node.textContent=count?'· '+count:'';
 }
 async function refreshDevices(){
+  if(savingAccess)return;
   const box=document.getElementById('devices');
   const btn=document.getElementById('devRefresh');
   if(btn)btn.disabled=true;
   try{
     const devices=await apiGet('/api/desktop/devices');
+    if(savingAccess)return;
     box.replaceChildren();
     setCount('devCount',devices.length);
     if(!devices.length){
@@ -28123,11 +28187,13 @@ async function refreshDevices(){
 function isAppRow(row){ return row.kind==='app'||row.is_app===true; }
 let browserRows=[];
 async function refreshSessions(){
+  if(savingAccess)return;
   const box=document.getElementById('sessions');
   if(!box)return;
   const closeAll=document.getElementById('sessCloseAll');
   try{
     const rows=(await apiGet('/api/profile/sessions')).filter(row=>!isAppRow(row));
+    if(savingAccess)return;
     browserRows=rows;
     setCount('sessCount',rows.length);
     if(closeAll)closeAll.disabled=!rows.some(row=>!row.current);
@@ -28139,6 +28205,7 @@ async function refreshSessions(){
       return;
     }
     rows.forEach(row=>box.append(sessionRow(row)));
+    refreshDevices();
   }catch(e){
     setCount('sessCount',0);
     if(closeAll)closeAll.disabled=true;
@@ -28533,9 +28600,15 @@ def api_desktop_permissions():
     if not check_auth_soft() or is_demo():
         return jsonify({'error': 'Войдите в аккаунт'}), 401
     origin = request.headers.get('Origin')
-    if not request.is_json or (origin and origin.rstrip('/') != request.host_url.rstrip('/')):
+    if not request.is_json or (not _origin_allowed(origin)):
         return jsonify({'error': 'Недопустимый запрос'}), 403
     data = request.get_json(silent=True) or {}
+    # Этот адрес уже доступен установленным версиям приложения.
+    # Настройки браузеров передаём здесь, чтобы не требовать переустановку.
+    if 'browser_sid' in data:
+        return _save_desktop_browser_access(data, app_request=True)
+    if 'session_sid' in data:
+        return _save_browser_session_permission(data)
     device_id = str(data.get('id') or '')
     if not re.fullmatch(r'[0-9a-f-]{36}', device_id):
         return jsonify({'error': 'Некорректный идентификатор'}), 400
@@ -28569,6 +28642,46 @@ def api_desktop_permissions():
     changes['role'] = new_role
     add_log(user, 'device_permissions', f'{device_id[-6:]}: ' + ', '.join(f'{k}={v}' for k, v in changes.items()))
     return jsonify({'ok': True, 'permissions': permissions})
+
+
+@app.route('/api/desktop/browser_access', methods=['POST'])
+def api_desktop_browser_access():
+    """Доступ отдельной браузерной сессии к отдельному компьютеру."""
+    if not check_auth_soft() or is_demo():
+        return jsonify({'error': 'Войдите в аккаунт'}), 401
+    origin = request.headers.get('Origin')
+    if not request.is_json or (not _origin_allowed(origin)):
+        return jsonify({'error': 'Недопустимый запрос'}), 403
+    return _save_desktop_browser_access(request.get_json(silent=True) or {}, app_request=False)
+
+
+def _save_desktop_browser_access(data, app_request=False):
+    device_id = str(data.get('id') or '')
+    sid = str(data.get('browser_sid') or data.get('sid') or '')
+    if (not re.fullmatch(r'[0-9a-f-]{36}', device_id)
+            or not re.fullmatch(r'[0-9a-f]{32}', sid)
+            or type(data.get('allow')) is not bool):
+        return jsonify({'error': 'Некорректный запрос'}), 400
+    user = session['user']
+    record = (_load_sessions().get(user) or {}).get(sid)
+    if not isinstance(record, dict):
+        return jsonify({'error': 'Сеанс уже завершён'}), 404
+    if not app_request and sid != session.get('sid'):
+        return jsonify({'error': 'Настраивать другие браузеры можно в приложении'}), 403
+    with action_lock:
+        all_devices = load_json(DESKTOP_DEVICES_FILE, {})
+        device = (all_devices.get(user) or {}).get(device_id)
+        if not isinstance(device, dict):
+            return jsonify({'error': 'Компьютер не найден'}), 404
+        access = dict(device.get('browser_access') or {})
+        if not app_request and data['allow'] and access.get(sid) is False:
+            return jsonify({'error': 'Доступ отключён в приложении. Включите его на компьютере.'}), 403
+        access[sid] = data['allow']
+        device['browser_access'] = access
+        all_devices[user][device_id] = device
+        save_json(DESKTOP_DEVICES_FILE, all_devices)
+    add_log(user, 'device_browser_access', f'{device_id[-6:]}:{sid[:8]}={data["allow"]}')
+    return jsonify({'ok': True, 'allow': data['allow']})
 
 
 @app.route('/fsem-poisk')
@@ -29944,7 +30057,7 @@ def api_onboarding_done():
     if not check_auth_soft() or is_demo():
         return jsonify({'error': 'Войдите в аккаунт'}), 401
     origin = request.headers.get('Origin')
-    if origin and origin.rstrip('/') != request.host_url.rstrip('/'):
+    if not _origin_allowed(origin):
         return jsonify({'error': 'Недопустимый источник'}), 403
     user = session['user']
     with action_lock:
@@ -33129,13 +33242,18 @@ def api_profile_session_permission():
     if not check_auth_soft() or is_demo():
         return jsonify({'success': False, 'error': 'Войдите в аккаунт'}), 401
     origin = request.headers.get('Origin')
-    if not request.is_json or (origin and origin.rstrip('/') != request.host_url.rstrip('/')):
+    if not request.is_json or (not _origin_allowed(origin)):
         return jsonify({'success': False, 'error': 'Недопустимый запрос'}), 403
     data = request.get_json(silent=True) or {}
-    sid = str(data.get('sid') or '')
+    return _save_browser_session_permission(data)
+
+
+def _save_browser_session_permission(data):
+    sid = str(data.get('session_sid') or data.get('sid') or '')
     if not re.fullmatch(r'[0-9a-f]{32}', sid):
         return jsonify({'success': False, 'error': 'Некорректная сессия'}), 400
-    if type(data.get('checks')) is not bool:
+    checks = data.get('session_checks') if 'session_sid' in data else data.get('checks')
+    if type(checks) is not bool:
         return jsonify({'success': False, 'error': 'Нет изменений'}), 400
     user = session['user']
     with action_lock:
@@ -33145,7 +33263,7 @@ def api_profile_session_permission():
         if not isinstance(record, dict):
             return jsonify({'success': False, 'error': 'Сессия уже закрыта'}), 404
         perms = dict(record.get('perms') or {})
-        perms['checks'] = bool(data['checks'])
+        perms['checks'] = checks
         record['perms'] = perms
         user_sessions[sid] = record
         store[user] = user_sessions
@@ -38345,6 +38463,8 @@ def api_desktop_devices():
                          'last_seen': datetime.fromtimestamp(seen).strftime('%d.%m.%Y %H:%M'),
                          'permissions': {'storage': bool((value.get('permissions') or {}).get('storage', False)),
                                          'checks': bool((value.get('permissions') or {}).get('checks', False))},
+                          'browser_access': value.get('browser_access') or {},
+                          'this_browser_allowed': (value.get('browser_access') or {}).get(session.get('sid'), True),
                          'task': value.get('task') if isinstance(value.get('task'), dict) else None,
                          'last_task': value.get('last_task') if isinstance(value.get('last_task'), dict) else None,
                          'pending': bool(value.get('pending')),
@@ -38360,7 +38480,7 @@ def api_desktop_devices():
     if request.headers.get('X-Desktop-Device') != '1':
         return jsonify({'error': 'Недопустимый запрос'}), 403
     origin = request.headers.get('Origin')
-    if origin and origin.rstrip('/') != request.host_url.rstrip('/'):
+    if not _origin_allowed(origin):
         return jsonify({'error': 'Недопустимый источник'}), 403
     if request.content_length and request.content_length > 2048:
         return jsonify({'error': 'Слишком большой запрос'}), 413
@@ -38472,6 +38592,7 @@ def api_desktop_devices():
                               'reported_checks': reported['checks'],
                               'pending': (stored['storage'] != reported['storage']
                                           or stored['checks'] != reported['checks']),
+                               'browser_access': old.get('browser_access') or {},
                               'task': task, 'last_task': old.get('last_task'),
                               'role': (role if data.get('local_change') is True and role
                                        else old.get('role', role or 'owner')),
@@ -38481,7 +38602,11 @@ def api_desktop_devices():
         all_devices[user] = dict(sorted(devices.items(),
                                         key=lambda item: item[1]['last_seen'], reverse=True)[:20])
         save_json(DESKTOP_DEVICES_FILE, all_devices)
-    return jsonify({'ok': True, 'user': user, 'permissions': stored,
+    # Не возвращаем старое состояние при обычной отметке присутствия: её ответ
+    # может прийти уже после локального нажатия и мгновенно откатить галочку.
+    # С сайта передаём разрешения только пока они ещё не применились устройством.
+    return jsonify({'ok': True, 'user': user,
+                    'permissions': stored if devices[device_id]['pending'] else None,
                     'role': devices[device_id]['role'], 'task': task_to_run})
 
 
@@ -38495,7 +38620,7 @@ def api_desktop_task():
     if _browser_checks_blocked():
         return jsonify({'error': _BROWSER_CHECKS_OFF}), 403
     origin = request.headers.get('Origin')
-    if not request.is_json or (origin and origin.rstrip('/') != request.host_url.rstrip('/')):
+    if not request.is_json or (not _origin_allowed(origin)):
         return jsonify({'error': 'Недопустимый запрос'}), 403
     data = request.get_json(silent=True) or {}
     device_id = str(data.get('id') or '')
@@ -38507,6 +38632,8 @@ def api_desktop_task():
         device = (all_devices.get(user, {}) or {}).get(device_id)
         if not isinstance(device, dict):
             return jsonify({'error': 'Устройство не найдено'}), 404
+        if (device.get('browser_access') or {}).get(session.get('sid')) is False:
+            return jsonify({'error': 'Доступ этого браузера к компьютеру выключен. Откройте настройки доступа в приложении.'}), 403
         if device.get('bridge_version', 0) < 2:
             return jsonify({'error': 'Обновите приложение для запуска заданий с сайта'}), 409
         if not (device.get('permissions') or {}).get('checks', False):
@@ -38531,7 +38658,7 @@ def api_desktop_revoke():
     if not check_auth_soft() or is_demo():
         return jsonify({'error': 'Войдите в аккаунт'}), 401
     origin = request.headers.get('Origin')
-    if not request.is_json or (origin and origin.rstrip('/') != request.host_url.rstrip('/')):
+    if not request.is_json or (not _origin_allowed(origin)):
         return jsonify({'error': 'Недопустимый запрос'}), 403
     data = request.get_json(silent=True) or {}
     device_id = str(data.get('id') or '')
@@ -38562,7 +38689,7 @@ def api_desktop_unlink():
     if request.headers.get('X-Desktop-Device') != '1' or not request.is_json:
         return jsonify({'error': 'Недопустимый запрос'}), 403
     origin = request.headers.get('Origin')
-    if origin and origin.rstrip('/') != request.host_url.rstrip('/'):
+    if not _origin_allowed(origin):
         return jsonify({'error': 'Недопустимый источник'}), 403
     data = request.get_json(silent=True) or {}
     device_id = data.get('id')
@@ -38590,7 +38717,7 @@ def api_desktop_snapshot():
     if request.headers.get('X-Desktop-Sync') != '1':
         return jsonify({'error': 'Недопустимый запрос'}), 403
     origin = request.headers.get('Origin')
-    if origin and origin.rstrip('/') != request.host_url.rstrip('/'):
+    if not _origin_allowed(origin):
         return jsonify({'error': 'Недопустимый источник'}), 403
     if request.content_length and request.content_length > 20 * 1024 * 1024:
         return jsonify({'error': 'Слишком большой пакет'}), 413

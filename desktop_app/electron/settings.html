@@ -92,7 +92,9 @@
     };
     const roleSeg = document.getElementById('roleSeg');
     let currentRole = 'owner';
+    let savingPermissions = false;
     const applyPermissions = value => {
+      if (savingPermissions) return;
       storage.checked = value.storage === true;
       checks.checked = value.checks === true;
       updateActions();
@@ -115,12 +117,20 @@
     api.getPermissions().then(applyPermissions);
     api.onPermissions(applyPermissions);
     async function savePermissions() {
+      if (savingPermissions) return;
+      savingPermissions = true;
+      storage.disabled = checks.disabled = true;
+      const desired = {storage: storage.checked, checks: checks.checked};
       try {
-        await api.setPermissions({storage: storage.checked, checks: checks.checked});
+        await api.setPermissions(desired);
         document.getElementById('status').textContent = 'Разрешения сохранены. При связи с сайтом они обновятся в аккаунте.';
       } catch (error) {
         document.getElementById('status').textContent = 'Не удалось сохранить: ' + (error.message || error);
-        api.getPermissions().then(applyPermissions);
+        const actual = await api.getPermissions().catch(() => null);
+        if (actual) { storage.checked = actual.storage === true; checks.checked = actual.checks === true; }
+      } finally {
+        savingPermissions = false;
+        storage.disabled = checks.disabled = false;
       }
       updateActions();
     }
