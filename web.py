@@ -236,7 +236,7 @@ PLANS = {
              'features': '50 сверок, библиотека до 10 000 книг, автосверка в фоне, 4 формата'},
     'max': {'name': 'Максимум', 'price': 9900, 'days': 365,
             'searches': 200, 'tag': '',
-            'features': 'До 200 сверок, филиалы, приоритетная поддержка, счёт и закрывающие'},
+            'features': 'До 200 сверок, приоритетная поддержка, документы по запросу'},
 }
 
 
@@ -12583,15 +12583,15 @@ html[data-theme="light"] .app-new-badge{background:#e8f0fd;border-color:#b9d1f6;
         <span><svg class="lp-ic" viewBox="0 0 24 24"><use href="#lp-check"/></svg> Excel, CSV, Word, PDF</span>
         <span><svg class="lp-ic" viewBox="0 0 24 24"><use href="#lp-check"/></svg> фото полок</span>
         <span><svg class="lp-ic" viewBox="0 0 24 24"><use href="#lp-check"/></svg> ссылка из облака</span>
-        <span><svg class="lp-ic" viewBox="0 0 24 24"><use href="#lp-check"/></svg> АБИС и ИРБИС</span>
+        <span><svg class="lp-ic" viewBox="0 0 24 24"><use href="#lp-check"/></svg> выгрузки из АБИС и ИРБИС</span>
       </div>
     </div>
-    <div class="lp-mock" aria-label="Пример рабочего экрана">
+    <div class="lp-mock" aria-label="Демонстрационный пример рабочего экрана">
       <div class="lp-glow"></div>
       <div class="lp-window">
         <div class="lp-window-top"><div class="lp-dots"><i></i><i></i><i></i></div><span>Помощник библиотекаря</span><b><svg width="7" height="7" viewBox="0 0 8 8" fill="currentColor" aria-hidden="true"><circle cx="4" cy="4" r="4"/></svg>Рабочее пространство</b></div>
         <div class="lp-window-body">
-          <div class="lp-win-head"><div><small>Результаты сверки</small><h3>Фонд проверен</h3></div><span class="lp-win-date">ФСЭМ от {{ fsem_date }}</span></div>
+          <div class="lp-win-head"><div><small>Демо-пример · вымышленные данные</small><h3>Фонд проверен</h3></div><span class="lp-win-date">ФСЭМ от {{ fsem_date }}</span></div>
           <div class="lp-win-stats">
             <div class="lp-win-stat"><span>Книг в фонде</span><b>12 480</b></div>
             <div class="lp-win-stat hit"><span>Совпадений</span><b>37</b></div>
@@ -12858,11 +12858,11 @@ html[data-theme="light"] .app-new-badge{background:#e8f0fd;border-color:#b9d1f6;
       <p>Сверка, фонд, читатели и выдача связаны между собой. Данные не приходится переносить вручную.</p>
     </div>
     <div class="lp-features">
-      <article class="lp-feature"><span class="ico"><svg viewBox="0 0 24 24"><use href="#lp-file"/></svg></span><h3>Сверка по файлу</h3><p>Excel, CSV, TXT, Word и PDF. Подходит выгрузка из АБИС или обычная таблица.</p></article>
+      <article class="lp-feature"><span class="ico"><svg viewBox="0 0 24 24"><use href="#lp-file"/></svg></span><h3>Сверка по файлу</h3><p>Excel, CSV, TXT, Word и PDF. Подходит выгрузка из АБИС или обычная таблица; прямого подключения к АБИС нет.</p></article>
       <article class="lp-feature"><span class="ico"><svg viewBox="0 0 24 24"><use href="#lp-upload"/></svg></span><h3>Сверка по фото</h3><p>Сфотографируйте полку — сервис распознает книги и предложит проверить список.</p></article>
       <article class="lp-feature"><span class="ico"><svg viewBox="0 0 24 24"><use href="#lp-cloud"/></svg></span><h3>Ссылка из облака</h3><p>Google Диск, Яндекс.Диск, Dropbox, OneDrive или прямая ссылка на файл.</p></article>
       <article class="lp-feature"><span class="ico"><svg viewBox="0 0 24 24"><use href="#lp-database"/></svg></span><h3>Библиотека фонда</h3><p>Каталог книг, свои колонки, читатели, выдача и возврат в одном месте.</p></article>
-      <article class="lp-feature"><span class="ico"><svg viewBox="0 0 24 24"><use href="#lp-chart"/></svg></span><h3>Отчёты и акты</h3><p>Готовый файл с совпадениями и процентами — для акта, служебной записки или проверки.</p></article>
+      <article class="lp-feature"><span class="ico"><svg viewBox="0 0 24 24"><use href="#lp-chart"/></svg></span><h3>Отчёт для проверки</h3><p>Файл с совпадениями и процентами можно приложить к акту. Сам акт оформляет учреждение.</p></article>
       <article class="lp-feature"><span class="ico"><svg viewBox="0 0 24 24"><use href="#lp-lock"/></svg></span><h3>Доступ и ссылки</h3><p>Публичная ссылка только для просмотра, пароль, срок действия и отзыв в один клик.</p></article>
     </div>
   </section>
@@ -12870,7 +12870,7 @@ html[data-theme="light"] .app-new-badge{background:#e8f0fd;border-color:#b9d1f6;
   <section class="lp-shell lp-section lp-reveal" id="app">
     <div class="lp-sec-head">
       <div class="lp-kicker"><span class="dot"></span> Приложение для компьютера</div>
-      <h2>То же самое на своём компьютере — бесплатно</h2>
+      <h2>Локальная сверка на своём компьютере — бесплатно</h2>
       <p>Приложение для Windows, macOS и Linux работает без подписки: перечень ФСЭМ и каталог
       лежат на вашем компьютере, сверок неограниченно, файлы никуда не отправляются.</p>
     </div>
@@ -12940,7 +12940,9 @@ html[data-theme="light"] .app-new-badge{background:#e8f0fd;border-color:#b9d1f6;
         <ul class="lp-list">
           <li><svg class="lp-ic" viewBox="0 0 24 24"><use href="#lp-help"/></svg> Сервис находит совпадения, но не выносит юридическое заключение: решение по каждой книге и оформление акта остаются за сотрудником библиотеки.</li>
           <li><svg class="lp-ic" viewBox="0 0 24 24"><use href="#lp-help"/></svg> Проверка идёт по официальному перечню; дата версии списка указывается в отчёте.</li>
-          <li><svg class="lp-ic" viewBox="0 0 24 24"><use href="#lp-help"/></svg> Файлы используются только для сверки и не передаются третьим лицам.</li>
+          <li><svg class="lp-ic" viewBox="0 0 24 24"><use href="#lp-help"/></svg> АБИС подключается через выгрузку файла: автоматического двустороннего обмена нет.</li>
+          <li><svg class="lp-ic" viewBox="0 0 24 24"><use href="#lp-help"/></svg> Общего журнала и отдельных ролей для сети филиалов сейчас нет.</li>
+          <li><svg class="lp-ic" viewBox="0 0 24 24"><use href="#lp-help"/></svg> Сверка фонда не проверяет доступ к сайтам на компьютерах учреждения.</li>
           <li><svg class="lp-ic" viewBox="0 0 24 24"><use href="#lp-help"/></svg><span>Поддержка — в <a href="/messenger">чате сервиса</a>, через <a href="/support">форму</a> или на <a href="mailto:sverka-fsem@mail.ru">sverka-fsem@mail.ru</a>. Инструкции — в <a href="/info">«Инструкции»</a> и <a href="/faq">FAQ</a>.</span></li>
         </ul>
       </div>
@@ -12986,8 +12988,9 @@ html[data-theme="light"] .app-new-badge{background:#e8f0fd;border-color:#b9d1f6;
       {% endfor %}
     </div>
     <div class="lp-price-note">
-      Организациям — счёт, договор и акт:
-      <button type="button" class="lp-link" data-invoice="">запросить счёт</button>
+      Организациям и ИП: оставьте заявку на оплату. Состав документов согласуем до платежа;
+      платёжная ссылка не заменяет бухгалтерский счёт.
+      <button type="button" class="lp-link" data-invoice="">Оставить заявку</button>
     </div>
   </section>
 
